@@ -173,6 +173,8 @@ func (w *downloadWorker) loadComic() {
 	// 认领下一本待下载漫画
 	w.comic = w.claimComic()
 	if w.comic == nil {
+		// 没有任务, 尝试把已收藏但未下载的漫画加入下载队列
+		syncFavoritesIfIdle()
 		// 没有任务, 稍等后重试
 		time.Sleep(time.Second * 3)
 		return

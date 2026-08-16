@@ -14,6 +14,7 @@ import (
 	"pikapika/pikapika/database/network_cache"
 	"pikapika/pikapika/utils"
 	"strconv"
+	"sync"
 	"time"
 
 	source "github.com/niuhuan/pica-go"
@@ -97,6 +98,23 @@ func downloadOne(comicId string) error {
 }
 
 // ---------- 收藏自动下载同步 ----------
+
+// 冷却 + 开关检查, worker 空闲时调用, 防止频繁全量扫描
+var favSyncMutex sync.Mutex
+var lastFavSyncAt time.Time
+
+func syncFavoritesIfIdle() {
+	favSyncMutex.Lock()
+	defer favSyncMutex.Unlock()
+	if time.Since(lastFavSyncAt) < time.Second*30 {
+		return
+	}
+	lastFavSyncAt = time.Now()
+	if on, _ := properties.LoadProperty("autoDownloadOnFavorite", "false"); on != "true" {
+		return
+	}
+	syncAutoDownloadFavorites("")
+}
 
 // 扫描所有本地收藏, 将不在下载列表中的漫画加入下载
 func syncAutoDownloadFavorites(params string) (string, error) {
