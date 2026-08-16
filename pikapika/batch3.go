@@ -116,29 +116,57 @@ func syncFavoritesIfIdle() {
 	syncAutoDownloadFavorites("")
 }
 
-// 扫描所有本地收藏, 将不在下载列表中的漫画加入下载
+// 扫描所有本地收藏 + 在线收藏, 将不在下载列表中的漫画加入下载
 func syncAutoDownloadFavorites(params string) (string, error) {
+	added := 0
+	skipped := 0
+	// 已处理集合, 去重 (本地与在线可能重叠)
+	processed := map[string]bool{}
+	// 将收藏的漫画id加入下载, 返回是否新增
+	addIfMissing := func(comicId string) error {
+		if processed[comicId] {
+			return nil
+		}
+		processed[comicId] = true
+		exist, err := comic_center.FindComicDownloadById(comicId)
+		if err != nil {
+			skipped++
+			return nil
+		}
+		if exist != nil {
+			skipped++
+			return nil
+		}
+		if err := downloadOne(comicId); err != nil {
+			skipped++
+			return nil
+		}
+		added++
+		return nil
+	}
+	// 本地收藏文件夹
 	favorites, err := local_favorite.ListAllComics()
 	if err != nil {
 		return "", err
 	}
-	added := 0
-	skipped := 0
 	for _, fav := range favorites {
-		exist, err := comic_center.FindComicDownloadById(fav.ComicId)
+		addIfMissing(fav.ComicId)
+	}
+	// 在线收藏 (分页拉取)
+	page := 1
+	for {
+		comics, err := client.FavouriteComics("dd", page)
 		if err != nil {
-			skipped++
-			continue
+			// 网络错误不阻塞同步
+			break
 		}
-		if exist != nil {
-			skipped++
-			continue
+		for _, c := range comics.Docs {
+			addIfMissing(c.Id)
 		}
-		if err := downloadOne(fav.ComicId); err != nil {
-			skipped++
-			continue
+		if comics.Page >= comics.Pages || len(comics.Docs) == 0 {
+			break
 		}
-		added++
+		page++
 	}
 	return fmt.Sprintf(`{"added": %d, "skipped": %d}`, added, skipped), nil
 }

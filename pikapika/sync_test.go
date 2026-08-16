@@ -43,10 +43,29 @@ func (m *picaMockTransport) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 // setupSyncTest 初始化: mock pica 服务器 + 各 DB (临时目录)
-func setupSyncTest(t *testing.T) *httptest.Server {
+// 返回 onlineFavourites 切片引用, 测试可往其中添加在线收藏的漫画id
+func setupSyncTest(t *testing.T) *[]string {
 	// 记录请求路径
 	var requests []string
 	mux := http.NewServeMux()
+	// 在线收藏列表 (测试可通过闭包变量修改)
+	onlineFavourites := []string{}
+	mux.HandleFunc("/users/favourite", func(w http.ResponseWriter, r *http.Request) {
+		docs := ""
+		for i, id := range onlineFavourites {
+			if i > 0 {
+				docs += ","
+			}
+			docs += fmt.Sprintf(`{"_id": "%s", "title": "在线收藏%s", "author": "a", "pagesCount": 10, "epsCount": 2, "finished": false, "categories": [], "thumb": {"originalName": "t.png", "path": "t.png", "fileServer": ""}, "likesCount": 0}`, id, id)
+		}
+		w.Write([]byte(fmt.Sprintf(`{
+			"code": 200,
+			"data": {"comics": {
+				"docs": [%s],
+				"total": %d, "limit": 100, "page": 1, "pages": 1
+			}}
+		}`, docs, len(onlineFavourites))))
+	})
 	mux.HandleFunc("/comics/", func(w http.ResponseWriter, r *http.Request) {
 		requests = append(requests, r.URL.Path)
 		// 章节列表
@@ -117,7 +136,7 @@ func setupSyncTest(t *testing.T) *httptest.Server {
 	lastFavSyncAt = time.Time{}
 	favSyncMutex.Unlock()
 
-	return server
+	return &onlineFavourites
 }
 
 func addFavorite(t *testing.T, folderId string, comicId string) {
@@ -144,7 +163,7 @@ func assertDownloadExists(t *testing.T, comicId string) {
 }
 
 func TestSyncAutoDownloadFavorites(t *testing.T) {
-	setupSyncTest(t)
+	_ = setupSyncTest(t)
 	folder, err := local_favorite.CreateFolder("f")
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +213,7 @@ func TestSyncAutoDownloadFavorites(t *testing.T) {
 }
 
 func TestDownloadOneDedup(t *testing.T) {
-	setupSyncTest(t)
+	_ = setupSyncTest(t)
 
 	// 第一次: 创建下载
 	if err := downloadOne("d1"); err != nil {
@@ -222,7 +241,7 @@ func TestDownloadOneDedup(t *testing.T) {
 }
 
 func TestSyncFavoritesIfIdlePropertyOff(t *testing.T) {
-	setupSyncTest(t)
+	_ = setupSyncTest(t)
 	folder, _ := local_favorite.CreateFolder("f")
 	addFavorite(t, folder.ID, "off1")
 	// 属性未开启 -> 不同步
@@ -233,7 +252,7 @@ func TestSyncFavoritesIfIdlePropertyOff(t *testing.T) {
 }
 
 func TestSyncFavoritesIfIdleCooldown(t *testing.T) {
-	setupSyncTest(t)
+	_ = setupSyncTest(t)
 	properties.SaveProperty("autoDownloadOnFavorite", "true")
 	folder, _ := local_favorite.CreateFolder("f")
 	addFavorite(t, folder.ID, "co1")
@@ -264,7 +283,7 @@ func TestSyncFavoritesIfIdleCooldown(t *testing.T) {
 }
 
 func TestSyncFavoritesIfIdleKeepsExisting(t *testing.T) {
-	setupSyncTest(t)
+	_ = setupSyncTest(t)
 	properties.SaveProperty("autoDownloadOnFavorite", "true")
 	folder, _ := local_favorite.CreateFolder("f")
 	addFavorite(t, folder.ID, "keep1")
@@ -284,4 +303,60 @@ func TestSyncFavoritesIfIdleKeepsExisting(t *testing.T) {
 	if result.Added != 0 || result.Skipped != 1 {
 		t.Fatalf("result = %+v", result)
 	}
+}
+
+// 在线收藏 (switchFavourite) 也应被同步补下载
+func TestSyncOnlineFavourites(t *testing.T) {
+	online := setupSyncTest(t)
+	*online = append(*online, "of1", "of2")
+
+	out, err := syncAutoDownloadFavorites("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Added   int `json:"added"`
+		Skipped int `json:"skipped"`
+	}
+	json.Unmarshal([]byte(out), &result)
+	if result.Added != 2 || result.Skipped != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	assertDownloadExists(t, "of1")
+	assertDownloadExists(t, "of2")
+
+	// 幂等
+	out2, _ := syncAutoDownloadFavorites("")
+	json.Unmarshal([]byte(out2), &result)
+	if result.Added != 0 {
+		t.Fatalf("second sync should add nothing, got %+v", result)
+	}
+}
+
+// 本地 + 在线收藏混合, 重复的只算一次
+func TestSyncMixedFavourites(t *testing.T) {
+	online := setupSyncTest(t)
+	folder, _ := local_favorite.CreateFolder("f")
+	addFavorite(t, folder.ID, "mix1")       // 本地
+	*online = append(*online, "mix1", "mix2") // 在线, 与本地重复
+
+	out, _ := syncAutoDownloadFavorites("")
+	var result struct {
+		Added   int `json:"added"`
+		Skipped int `json:"skipped"`
+	}
+	json.Unmarshal([]byte(out), &result)
+	// mix1 + mix2 都是新下载; mix1 本地/在线重复出现只算一次
+	if result.Added != 2 {
+		t.Fatalf("result = %+v", result)
+	}
+	// 每本只下载一次
+	for _, c := range []string{"mix1", "mix2"} {
+		dl, _ := comic_center.FindComicDownloadById(c)
+		if dl == nil {
+			t.Fatalf("%s not downloaded", c)
+		}
+	}
+	assertDownloadExists(t, "mix1")
+	assertDownloadExists(t, "mix2")
 }
