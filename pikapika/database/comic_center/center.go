@@ -99,7 +99,7 @@ func ViewComicUpdateLike(comicId string, like bool) error {
 	return db.Model(&ComicView{}).Where(
 		"id = ?", comicId,
 	).Update(
-		"is_like",
+		"is_liked",
 		like,
 	).Error
 }
