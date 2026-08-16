@@ -889,6 +889,8 @@ func FlatInvoke(method string, params string) (string, error) {
 		return collections(params)
 	case "downloadAll":
 		return "", downloadAll(params)
+	case "syncAutoDownloadFavorites":
+		return syncAutoDownloadFavorites(params)
 	case "moveDownloadComic":
 		return "", moveDownloadComic(params)
 	case "loadDownloadCachePath":

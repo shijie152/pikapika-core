@@ -96,6 +96,35 @@ func downloadOne(comicId string) error {
 	return nil
 }
 
+// ---------- 收藏自动下载同步 ----------
+
+// 扫描所有本地收藏, 将不在下载列表中的漫画加入下载
+func syncAutoDownloadFavorites(params string) (string, error) {
+	favorites, err := local_favorite.ListAllComics()
+	if err != nil {
+		return "", err
+	}
+	added := 0
+	skipped := 0
+	for _, fav := range favorites {
+		exist, err := comic_center.FindComicDownloadById(fav.ComicId)
+		if err != nil {
+			skipped++
+			continue
+		}
+		if exist != nil {
+			skipped++
+			continue
+		}
+		if err := downloadOne(fav.ComicId); err != nil {
+			skipped++
+			continue
+		}
+		added++
+	}
+	return fmt.Sprintf(`{"added": %d, "skipped": %d}`, added, skipped), nil
+}
+
 func comicInfoToDownload(comic *source.ComicInfo) comic_center.ComicDownload {
 	var download comic_center.ComicDownload
 	download.ID = comic.Id
