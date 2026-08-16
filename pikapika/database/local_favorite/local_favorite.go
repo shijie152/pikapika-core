@@ -142,6 +142,25 @@ func AddComic(comicId string, folderId string, info string) error {
 				"updated_at": now,
 			}).Error
 		}
+		if err != gorm.ErrRecordNotFound {
+			return err
+		}
+		// 可能残留软删记录 (deleted_at != 0), 先尝试复活, 0 行则新建
+		res := tx.Model(&LocalFavoriteComic{}).
+			Where("comic_id = ?", comicId).
+			Updates(map[string]interface{}{
+				"folder_id":  folderId,
+				"info":       info,
+				"updated_at": now,
+				"created_at": now,
+				"deleted_at": 0,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected > 0 {
+			return nil
+		}
 		return tx.Create(&LocalFavoriteComic{
 			ComicId:   comicId,
 			FolderId:  folderId,
