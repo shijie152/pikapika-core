@@ -1,6 +1,7 @@
 package comic_center
 
 import (
+	"errors"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -185,7 +186,16 @@ func AddDownload(comic *ComicDownload, epList *[]ComicDownloadEp) error {
 	mutex.Lock()
 	defer mutex.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
-		err := tx.Model(comic).Where("id = ?", comic.ID).Updates(map[string]interface{}{
+		// 漫画必须存在, 否则不产生孤儿章节
+		var exist ComicDownload
+		err := tx.Where("id = ?", comic.ID).First(&exist).Error
+		if err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return errors.New("comic not found: " + comic.ID)
+			}
+			return err
+		}
+		err = tx.Model(comic).Where("id = ?", comic.ID).Updates(map[string]interface{}{
 			"created_at":          comic.CreatedAt,
 			"updated_at":          comic.UpdatedAt,
 			"title":               comic.Title,
@@ -326,6 +336,15 @@ func FetchPictures(comicId string, epId string, list *[]ComicDownloadPicture) er
 	mutex.Lock()
 	defer mutex.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
+		// 章节必须存在, 否则不产生孤儿图片
+		var epExist ComicDownloadEp
+		err := tx.Where("id = ?", epId).First(&epExist).Error
+		if err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return errors.New("ep not found: " + epId)
+			}
+			return err
+		}
 		var rankInEp int32
 		for _, picture := range *list {
 			rankInEp = rankInEp + 1
@@ -335,7 +354,7 @@ func FetchPictures(comicId string, epId string, list *[]ComicDownloadPicture) er
 				return err
 			}
 		}
-		err := tx.Model(&ComicDownloadEp{}).Where("id = ?", epId).Updates(map[string]interface{}{
+		err = tx.Model(&ComicDownloadEp{}).Where("id = ?", epId).Updates(map[string]interface{}{
 			"fetched_pictures":       true,
 			"selected_picture_count": len(*list),
 		}).Error

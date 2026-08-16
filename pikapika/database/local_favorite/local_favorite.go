@@ -1,6 +1,7 @@
 package local_favorite
 
 import (
+	"errors"
 	"path"
 	"pikapika/pikapika/utils"
 	"sync"
@@ -129,6 +130,9 @@ func GetFolder(folderId string) (*LocalFavoriteFolder, error) {
 }
 
 func AddComic(comicId string, folderId string, info string) error {
+	if comicId == "" {
+		return errors.New("comic id is empty")
+	}
 	mutex.Lock()
 	defer mutex.Unlock()
 	now := time.Now().Unix()
