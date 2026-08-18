@@ -159,7 +159,7 @@ func setImageSwitchAddress(nSwitchAddress string) error {
 	if err != nil {
 		return err
 	}
-	switchAddress = num
+	imageSwitchAddress = num
 	return nil
 }
 

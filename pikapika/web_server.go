@@ -176,9 +176,9 @@ func webHandleComicResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// /eps/{epOrder}/pictures/{rank}
-	if len(parts) >= 6 && parts[1] == "eps" {
+	if len(parts) >= 5 && parts[1] == "eps" {
 		epOrder, err1 := strconv.Atoi(parts[2])
-		rank, err2 := strconv.Atoi(parts[5])
+		rank, err2 := strconv.Atoi(parts[4])
 		if err1 != nil || err2 != nil || parts[3] != "pictures" {
 			http.Error(w, "bad request", 400)
 			return

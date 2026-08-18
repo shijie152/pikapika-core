@@ -98,3 +98,35 @@ func TestTokenRoundTrip(t *testing.T) {
 		t.Fatalf("token time = %d", v)
 	}
 }
+
+func TestAccountAndProxyProperties(t *testing.T) {
+	newTestDB(t)
+	if err := SaveProxy("http://127.0.0.1:8888"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadProxy(); got != "http://127.0.0.1:8888" {
+		t.Fatalf("proxy = %q", got)
+	}
+	if err := SaveUsername("user@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadUsername(); got != "user@example.com" {
+		t.Fatalf("username = %q", got)
+	}
+	if err := SavePassword("secret"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadPassword(); got != "secret" {
+		t.Fatalf("password = %q", got)
+	}
+	if _, err := LoadBoolProperty("bad-bool", false); err != nil {
+		// 缺失属性会返回默认值，不应报错。
+		t.Fatal(err)
+	}
+	if err := SaveProperty("bad-bool", "maybe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadBoolProperty("bad-bool", false); err == nil {
+		t.Fatal("invalid bool should return an error")
+	}
+}

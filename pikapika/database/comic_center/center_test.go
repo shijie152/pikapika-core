@@ -129,6 +129,13 @@ func TestDownloadFailedAndReset(t *testing.T) {
 	}
 }
 
+func TestVacuum(t *testing.T) {
+	newTestDB(t)
+	if err := VACUUM(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPictureProgress(t *testing.T) {
 	newTestDB(t)
 	mustDownload(t, "c3", 1)

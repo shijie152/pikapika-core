@@ -2,10 +2,10 @@ package pikapika
 
 import (
 	"archive/tar"
-	"fmt"
 	"archive/zip"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"gorm.io/gorm"
 	"io"
 	"io/ioutil"
@@ -341,6 +341,11 @@ func importJsonComicDownload(z *zip.ReadCloser, jsonComic *JsonComicDownload, zi
 				var err error
 				if picture.SrcPath != "" {
 					zipEntry, err = z.Open(picture.SrcPath)
+					// PKI 导出将文件放在 {comicId}/pictures/ 下，旧格式
+					// 的 data.js 则只记录 pictures/ 相对路径。
+					if err != nil {
+						zipEntry, err = z.Open(fmt.Sprintf("%s/%s", jsonComic.ID, picture.SrcPath))
+					}
 				} else {
 					zipEntry, err = z.Open(fmt.Sprintf("%s/pictures/%04d_%04d", jsonComic.ID, ep.EpOrder, picture.RankInEp))
 				}
