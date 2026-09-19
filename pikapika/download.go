@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	comic_center2 "pikapika/pikapika/database/comic_center"
 	utils2 "pikapika/pikapika/utils"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -63,7 +64,19 @@ func downloadSupervisor() {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				(&downloadWorker{}).loop()
+				w := &downloadWorker{}
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						// 后台下载任务不能让整个桌面应用退出。
+						fmt.Printf("download worker panic: %v\n%s\n", recovered, debug.Stack())
+						if w.comic != nil {
+							claimedComicsMutex.Lock()
+							delete(claimedComics, w.comic.ID)
+							claimedComicsMutex.Unlock()
+						}
+					}
+				}()
+				w.loop()
 			}()
 		}
 		wg.Wait()
@@ -376,9 +389,14 @@ func (w *downloadWorker) loadPicture() {
 		// 不放入携程, 防止i已经变化
 		picPoint := &((*downloadingPictures)[i])
 		go func() {
+			defer wg.Done()
+			defer func() { <-channel }()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					fmt.Printf("download picture panic: %v\n%s\n", recovered, debug.Stack())
+				}
+			}()
 			w.downloadPicture(picPoint)
-			<-channel
-			wg.Done()
 		}()
 	}
 	wg.Wait()
