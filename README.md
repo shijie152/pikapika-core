@@ -13,12 +13,18 @@
 ## 构建
 
 ```bash
-# 桌面版（需 flutter 引擎，hover 自动处理）
-go install github.com/go-flutter-desktop/hover@latest
-hover build linux-appimage
+# 独立维护的自定义核心，与上游 niuhuan/pikapika-go-core 已断开。
 
-# Android 绑定
-gomobile bind -target android pikapika/mobile
+# 移动绑定（gomobile）：iOS xcframework / Android aar
+#   由主仓库 scripts/bind-ios.sh / bind-android-*.sh 驱动
+
+# 桌面绑定（c-shared）：macOS libpikapika.dylib
+#   由主仓库 scripts/bind-macos-arm64.sh 驱动
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 \
+  go build -trimpath -buildmode=c-shared -o mobile/lib/libpikapika.dylib ./pikabridge
+
+# 桌面版 go-flutter runner (cmd/) 已随 ADR-0003 退役删除；
+# 桌面端由主仓库 Flutter 原生 Runner + PikapikaCorePlugin dlopen 本库。
 ```
 
 ## 待实现清单（70 项）

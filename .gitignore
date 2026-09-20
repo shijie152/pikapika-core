@@ -2,3 +2,4 @@ build/
 *.exe
 *.aar
 *.AppImage
+.last_go-flutter_check
