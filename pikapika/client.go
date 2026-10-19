@@ -27,7 +27,7 @@ import (
 func InitClient() {
 	client.Timeout = time.Second * 60
 	switchAddress, _ = properties.LoadIntProperty("switchAddress", 1)
-	imageSwitchAddress, _ = properties.LoadIntProperty("imageSwitchAddress", 1)
+	imageSwitchAddress, _ = properties.LoadIntProperty("imageSwitchAddress", 0)
 	proxy, _ := properties.LoadProxy()
 	changeProxyUrl(proxy)
 }
@@ -70,6 +70,7 @@ func switchAddressForDial() string {
 	}
 	return ""
 }
+
 var switchAddressPattern, _ = regexp.Compile("^.+picacomic\\.com:\\d+$")
 
 func changeProxyUrl(urlStr string) bool {
@@ -161,7 +162,6 @@ func categories() (string, error) {
 	network_cache.SaveCache(key, cache)
 	return cache, nil
 }
-
 
 func collections(_ string) (string, error) {
 	key := "COLLECTIONS"
