@@ -141,3 +141,67 @@ func TestCacheableSharesError(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheableKeepsStaleOnRefreshFailure(t *testing.T) {
+	network_cache.InitDBConnect(t.TempDir())
+	key := "TEST_STALE_FAILURE_" + t.Name()
+	network_cache.SaveCache(key, `{"value":"stale"}`)
+
+	value, err := cacheable(key, -time.Hour, func() (interface{}, error) {
+		return nil, errors.New("refresh failed")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != `{"value":"stale"}` {
+		t.Fatalf("got %q, want stale value", value)
+	}
+	time.Sleep(100 * time.Millisecond)
+	cached, ok := network_cache.LoadAnyCache(key)
+	if !ok || cached != `{"value":"stale"}` {
+		t.Fatalf("stale cache changed after failed refresh: %q", cached)
+	}
+}
+
+func TestCacheableConcurrentStaleRefreshSingleflight(t *testing.T) {
+	network_cache.InitDBConnect(t.TempDir())
+	key := "TEST_STALE_CONCURRENT_" + t.Name()
+	network_cache.SaveCache(key, `{"value":"stale"}`)
+	release := make(chan struct{})
+	var calls int32
+	reload := func() (interface{}, error) {
+		atomic.AddInt32(&calls, 1)
+		<-release
+		return map[string]string{"value": "fresh"}, nil
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			value, err := cacheable(key, -time.Hour, reload)
+			if err != nil || value != `{"value":"stale"}` {
+				t.Errorf("stale call got %q, %v", value, err)
+			}
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("reload called %d times, want 1", got)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		cached, ok := network_cache.LoadAnyCache(key)
+		if ok && cached == `{"value":"fresh"}` {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cache did not refresh, got %q", cached)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
