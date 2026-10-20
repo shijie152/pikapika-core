@@ -120,7 +120,7 @@ func fetchImageBytes(fileServer string, path string) ([]byte, error) {
 	// One retry after trying every configured source.
 	time.Sleep(120 * time.Millisecond)
 	if len(servers) > 0 {
-		buff, err := fetchOnce(useClient, servers[0], path)
+		buff, err := fetchOnce(useClient, servers[len(servers)-1], path)
 		if err == nil {
 			return buff, nil
 		}

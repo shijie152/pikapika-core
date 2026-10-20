@@ -2,6 +2,9 @@ package pikapika
 
 import (
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -203,5 +206,65 @@ func TestCacheableConcurrentStaleRefreshSingleflight(t *testing.T) {
 			t.Fatalf("cache did not refresh, got %q", cached)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestCacheableSingleflightOverHTTP(t *testing.T) {
+	network_cache.InitDBConnect(t.TempDir())
+	var hits int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		time.Sleep(30 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"value":"http"}`)
+	}))
+	t.Cleanup(server.Close)
+
+	key := "TEST_HTTP_SINGLEFLIGHT_" + t.Name()
+	reload := func() (interface{}, error) {
+		response, err := http.Get(server.URL)
+		if err != nil {
+			return nil, err
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			return nil, err
+		}
+		return string(body), nil
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := cacheable(key, time.Hour, reload); err != nil {
+				t.Errorf("cacheable failed: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("server handled %d requests, want 1", got)
+	}
+}
+
+func TestCacheableFreshCacheSkipsReload(t *testing.T) {
+	network_cache.InitDBConnect(t.TempDir())
+	key := "TEST_FRESH_HIT_" + t.Name()
+	network_cache.SaveCache(key, `{"value":"fresh"}`)
+	var calls int32
+	value, err := cacheable(key, time.Hour, func() (interface{}, error) {
+		atomic.AddInt32(&calls, 1)
+		return map[string]string{"value": "reloaded"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != `{"value":"fresh"}` {
+		t.Fatalf("got %q, want fresh cache", value)
+	}
+	if got := atomic.LoadInt32(&calls); got != 0 {
+		t.Fatalf("reload called %d times, want 0", got)
 	}
 }

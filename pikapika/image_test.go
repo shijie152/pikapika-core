@@ -191,3 +191,34 @@ func TestDecodeFromUrlFallsBackToOriginalServer(t *testing.T) {
 		t.Fatalf("fallback should load from original server: %v", err)
 	}
 }
+
+func TestDecodeFromUrlReportsFinalFailure(t *testing.T) {
+	failingPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(failingPrimary.Close)
+	failingBackup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(failingBackup.Close)
+
+	oldClient := imageHttpClient
+	oldSwitch := imageSwitchAddress
+	oldMirror, hadMirror := imageSwitchAddresses[98]
+	imageHttpClient = failingBackup.Client()
+	imageSwitchAddress = 98
+	imageSwitchAddresses[98] = failingPrimary.URL
+	t.Cleanup(func() {
+		imageHttpClient = oldClient
+		imageSwitchAddress = oldSwitch
+		if hadMirror {
+			imageSwitchAddresses[98] = oldMirror
+		} else {
+			delete(imageSwitchAddresses, 98)
+		}
+	})
+
+	if _, _, _, err := decodeFromUrl(failingBackup.URL, "a.png"); err == nil {
+		t.Fatal("expected final failure after retry")
+	}
+}
