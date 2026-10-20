@@ -16,6 +16,7 @@ import (
 	"pikapika/pikapika/database/properties"
 	"pikapika/pikapika/utils"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -36,6 +37,35 @@ var (
 )
 
 var initFlag bool
+
+const remoteImageTouchInterval = time.Hour
+
+var remoteImageTouches = struct {
+	sync.Mutex
+	last map[uint]time.Time
+}{last: map[uint]time.Time{}}
+
+func shouldTouchRemoteImage(image *comic_center.RemoteImage) bool {
+	now := time.Now()
+	if now.Sub(image.UpdatedAt) < remoteImageTouchInterval {
+		return false
+	}
+	remoteImageTouches.Lock()
+	defer remoteImageTouches.Unlock()
+	if last, ok := remoteImageTouches.last[image.ID]; ok &&
+		now.Sub(last) < remoteImageTouchInterval {
+		return false
+	}
+	if len(remoteImageTouches.last) > 4096 {
+		for id, last := range remoteImageTouches.last {
+			if now.Sub(last) >= remoteImageTouchInterval {
+				delete(remoteImageTouches.last, id)
+			}
+		}
+	}
+	remoteImageTouches.last[image.ID] = now
+	return true
+}
 
 func InitPlugin(_remoteDir string, _downloadDir string, _tmpDir string) {
 	if initFlag {
@@ -272,8 +302,12 @@ func remoteImageData(params string) (string, error) {
 			return "", err
 		}
 		cache = remote
-	} else {
-		go comic_center.UpdateTimeCacheImageTime(cache.ID)
+	} else if shouldTouchRemoteImage(cache) {
+		go func(id uint) {
+			if err := comic_center.UpdateTimeCacheImageTime(id); err != nil {
+				println(fmt.Sprintf("update image cache time: %s", err.Error()))
+			}
+		}(cache.ID)
 	}
 	display := DisplayImageData{
 		FileSize:  cache.FileSize,
@@ -497,19 +531,29 @@ func clean() error {
 }
 
 func autoClean(expire int64) error {
+	return autoCleanWithBatch(expire, 500)
+}
+
+func autoCleanWithBatch(expire int64, pageSize int) error {
+	if pageSize < 1 {
+		pageSize = 1
+	}
 	now := time.Now()
 	earliest := now.Add(time.Second * time.Duration(0-expire))
 	err := network_cache.RemoveEarliest(earliest)
 	if err != nil {
 		return err
 	}
-	pageSize := 10
+	deleted := false
 	for true {
 		images, err := comic_center.EarliestRemoteImage(earliest, pageSize)
 		if err != nil {
 			return err
 		}
 		if len(images) == 0 {
+			if !deleted {
+				return nil
+			}
 			return comic_center.VACUUM()
 		}
 		// delete data & remove pic
@@ -517,9 +561,10 @@ func autoClean(expire int64) error {
 		if err != nil {
 			return err
 		}
+		deleted = true
 		for i := 0; i < len(images); i++ {
 			err = os.Remove(remotePath(images[i].LocalPath))
-			if err != nil {
+			if err != nil && !os.IsNotExist(err) {
 				return err
 			}
 		}

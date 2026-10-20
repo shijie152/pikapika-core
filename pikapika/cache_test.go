@@ -11,8 +11,25 @@ import (
 	"testing"
 	"time"
 
+	"pikapika/pikapika/database/comic_center"
 	"pikapika/pikapika/database/network_cache"
 )
+
+func TestShouldTouchRemoteImageThrottles(t *testing.T) {
+	image := &comic_center.RemoteImage{}
+	image.ID = 900001
+	image.UpdatedAt = time.Now().Add(-2 * time.Hour)
+	if !shouldTouchRemoteImage(image) {
+		t.Fatal("old image should be touched")
+	}
+	if shouldTouchRemoteImage(image) {
+		t.Fatal("touching the same image twice in one hour must be throttled")
+	}
+	image.UpdatedAt = time.Now()
+	if shouldTouchRemoteImage(image) {
+		t.Fatal("fresh image must not be touched")
+	}
+}
 
 func TestCacheableSingleflightSharesReload(t *testing.T) {
 	network_cache.InitDBConnect(t.TempDir())

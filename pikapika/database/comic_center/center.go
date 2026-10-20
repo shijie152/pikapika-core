@@ -11,14 +11,14 @@ import (
 	"time"
 )
 
-var mutex = sync.Mutex{}
+var mutex = sync.RWMutex{}
 var db *gorm.DB
 
 func InitDBConnect(databaseDir string) {
 	mutex.Lock()
 	defer mutex.Unlock()
 	var err error
-	db, err = gorm.Open(sqlite.Open(path.Join(databaseDir, "comic_center.db")), utils.GormConfig)
+	db, err = utils.OpenSQLite(path.Join(databaseDir, "comic_center.db"))
 	if err != nil {
 		panic("failed to connect database")
 	}
@@ -119,8 +119,8 @@ func ViewEpAndPicture(comicId string, epOrder int, epTitle string, pictureRank i
 }
 
 func LoadViewLog(comicId string) (*ComicView, error) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	var view ComicView
 	err := db.First(&view, "id = ?", comicId).Error
 	if err == gorm.ErrRecordNotFound {
@@ -133,8 +133,8 @@ func LoadViewLog(comicId string) (*ComicView, error) {
 }
 
 func FindRemoteImage(fileServer string, path string) *RemoteImage {
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	var remoteImage RemoteImage
 	err := db.First(&remoteImage, "file_server = ? AND path = ?", fileServer, path).Error
 	if err != nil {
@@ -540,8 +540,8 @@ func RemoveAllRemoteImage() error {
 }
 
 func EarliestRemoteImage(earliest time.Time, pageSize int) ([]RemoteImage, error) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	var images []RemoteImage
 	err := db.Where("strftime('%s',updated_at) < strftime('%s',?)", earliest).
 		Order("updated_at").Limit(pageSize).Find(&images).Error
@@ -562,8 +562,8 @@ func DeleteRemoteImages(images []RemoteImage) error {
 }
 
 func DownloadInfo(comicId string) (*ComicDownload, error) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	var download ComicDownload
 	err := db.First(&download, "id = ?", comicId).Error
 	if err != nil {
@@ -575,20 +575,16 @@ func DownloadInfo(comicId string) (*ComicDownload, error) {
 	return &download, nil
 }
 
-func UpdateTimeCacheImageTime(id uint) {
+func UpdateTimeCacheImageTime(id uint) error {
 	now := time.Now()
 	mutex.Lock()
 	defer mutex.Unlock()
-	err := db.Model(&RemoteImage{}).Where("id = ?", id).Updates(map[string]interface{}{
-		"created_at": now,
-		"updated_at": now,
-	}).Error
-	if err != nil {
-		panic(err)
-	}
+	return db.Model(&RemoteImage{}).Where("id = ?", id).Update("updated_at", now).Error
 }
 
 func ViewedList(ids []string) (viewedList []ComicView) {
+	mutex.RLock()
+	defer mutex.RUnlock()
 	err := db.Find(&viewedList, ids).Error
 	if err != nil {
 		panic(err)

@@ -73,68 +73,58 @@ func switchAddressForDial() string {
 
 var switchAddressPattern, _ = regexp.Compile("^.+picacomic\\.com:\\d+$")
 
-func changeProxyUrl(urlStr string) bool {
-	if urlStr == "" {
-		client.Transport = &http.Transport{
-			TLSHandshakeTimeout:   time.Second * 10,
-			ExpectContinueTimeout: time.Second * 10,
-			ResponseHeaderTimeout: time.Second * 10,
-			IdleConnTimeout:       time.Second * 10,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if sAddr := switchAddressForDial(); sAddr != "" {
-					addr = sAddr
-				}
-				return dialer.DialContext(ctx, network, addr)
-			},
-		}
-		imageHttpClient.Transport = &http.Transport{
-			TLSHandshakeTimeout:   time.Second * 10,
-			ExpectContinueTimeout: time.Second * 10,
-			ResponseHeaderTimeout: time.Second * 10,
-			IdleConnTimeout:       time.Second * 10,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return dialer.DialContext(ctx, network, addr)
-			},
-		}
-		return false
-	}
-	client.Transport = &http.Transport{
+func newAPITransport(dial func(context.Context, string, string) (net.Conn, error)) *http.Transport {
+	return &http.Transport{
 		TLSHandshakeTimeout:   time.Second * 10,
 		ExpectContinueTimeout: time.Second * 10,
 		ResponseHeaderTimeout: time.Second * 10,
 		IdleConnTimeout:       time.Second * 10,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			proxyUrl, err := url.Parse(urlStr)
-			if err != nil {
-				return nil, err
-			}
-			proxy, err := proxy.FromURL(proxyUrl, proxy.Direct)
-			if err != nil {
-				return nil, err
-			}
+		DialContext:           dial,
+	}
+}
+
+func closeIdleTransport(transport http.RoundTripper) {
+	if transport, ok := transport.(*http.Transport); ok {
+		transport.CloseIdleConnections()
+	}
+}
+
+func changeProxyUrl(urlStr string) bool {
+	oldClientTransport := client.Transport
+	oldImageTransport := imageHttpClient.Transport
+	if urlStr == "" {
+		client.Transport = newAPITransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if sAddr := switchAddressForDial(); sAddr != "" {
 				addr = sAddr
 			}
-			return proxy.Dial(network, addr)
-		},
+			return dialer.DialContext(ctx, network, addr)
+		})
+		imageHttpClient.Transport = newImageTransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		})
+		closeIdleTransport(oldClientTransport)
+		closeIdleTransport(oldImageTransport)
+		return false
 	}
-	imageHttpClient.Transport = &http.Transport{
-		TLSHandshakeTimeout:   time.Second * 10,
-		ExpectContinueTimeout: time.Second * 10,
-		ResponseHeaderTimeout: time.Second * 10,
-		IdleConnTimeout:       time.Second * 10,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			proxyUrl, err := url.Parse(urlStr)
-			if err != nil {
-				return nil, err
-			}
-			proxy, err := proxy.FromURL(proxyUrl, proxy.Direct)
-			if err != nil {
-				return nil, err
-			}
-			return proxy.Dial(network, addr)
-		},
+	proxyUrl, err := url.Parse(urlStr)
+	if err != nil {
+		return false
 	}
+	proxyDialer, err := proxy.FromURL(proxyUrl, proxy.Direct)
+	if err != nil {
+		return false
+	}
+	client.Transport = newAPITransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if sAddr := switchAddressForDial(); sAddr != "" {
+			addr = sAddr
+		}
+		return proxyDialer.Dial(network, addr)
+	})
+	imageHttpClient.Transport = newImageTransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return proxyDialer.Dial(network, addr)
+	})
+	closeIdleTransport(oldClientTransport)
+	closeIdleTransport(oldImageTransport)
 	return true
 }
 

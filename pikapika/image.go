@@ -40,19 +40,23 @@ func init() {
 		subMutexes = append(subMutexes, &sync.Mutex{})
 	}
 	imageHttpClient = &http.Client{
-		Transport: &http.Transport{
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          20,
-			MaxIdleConnsPerHost:   10,
-			MaxConnsPerHost:       10,
-			TLSHandshakeTimeout:   time.Second * 10,
-			ExpectContinueTimeout: time.Second,
-			ResponseHeaderTimeout: time.Second * 10,
-			IdleConnTimeout:       time.Second * 30,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return dialer.DialContext(ctx, network, addr)
-			},
-		},
+		Transport: newImageTransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		}),
+	}
+}
+
+func newImageTransport(dial func(context.Context, string, string) (net.Conn, error)) *http.Transport {
+	return &http.Transport{
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          40,
+		MaxIdleConnsPerHost:   10,
+		MaxConnsPerHost:       10,
+		TLSHandshakeTimeout:   time.Second * 10,
+		ExpectContinueTimeout: time.Second,
+		ResponseHeaderTimeout: time.Second * 10,
+		IdleConnTimeout:       time.Second * 30,
+		DialContext:           dial,
 	}
 }
 

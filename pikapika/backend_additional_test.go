@@ -1010,6 +1010,44 @@ func TestBackendAutoCleanAndEventHooks(t *testing.T) {
 	}
 }
 
+func TestBackendAutoCleanBatchesAndToleratesMissingFiles(t *testing.T) {
+	setupBackendContract(t)
+	oldRemote := remoteDir
+	remoteDir = t.TempDir()
+	defer func() { remoteDir = oldRemote }()
+
+	oldTime := time.Now().Add(-time.Hour)
+	for i := 0; i < 12; i++ {
+		path := fmt.Sprintf("batch-%02d.png", i)
+		if i%2 == 0 {
+			if err := os.WriteFile(filepath.Join(remoteDir, path), contractPNG(), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		image := &comic_center.RemoteImage{
+			FileServer: "batch", Path: path, LocalPath: path,
+			FileSize: int64(len(contractPNG())), Format: "png", Width: 1, Height: 1,
+		}
+		image.CreatedAt, image.UpdatedAt = oldTime, oldTime
+		if err := comic_center.SaveRemoteImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := autoCleanWithBatch(1, 5); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		path := fmt.Sprintf("batch-%02d.png", i)
+		if image := comic_center.FindRemoteImage("batch", path); image != nil {
+			t.Fatalf("old cache DB row remains: %+v", image)
+		}
+	}
+	if err := autoCleanWithBatch(1, 5); err != nil {
+		t.Fatalf("empty auto clean: %v", err)
+	}
+}
+
 func mustURLForBackendTest(t *testing.T, raw string) *url.URL {
 	t.Helper()
 	u, err := url.Parse(raw)
