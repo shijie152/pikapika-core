@@ -45,6 +45,21 @@ func LoadCache(key string, expire time.Duration) string {
 	panic(errors.New("?"))
 }
 
+// LoadAnyCache returns the latest value even when it is expired.
+func LoadAnyCache(key string) (string, bool) {
+	mutex.Lock()
+	defer mutex.Unlock()
+	var cache NetworkCache
+	err := db.First(&cache, "k = ?", key).Error
+	if err == nil {
+		return cache.V, true
+	}
+	if gorm.ErrRecordNotFound == err {
+		return "", false
+	}
+	panic(errors.New("?"))
+}
+
 func SaveCache(key string, value string) {
 	mutex.Lock()
 	defer mutex.Unlock()

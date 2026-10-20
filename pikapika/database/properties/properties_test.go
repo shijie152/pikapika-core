@@ -130,3 +130,23 @@ func TestAccountAndProxyProperties(t *testing.T) {
 		t.Fatal("invalid bool should return an error")
 	}
 }
+
+func TestLoadPropertiesMergesDefaults(t *testing.T) {
+	newTestDB(t)
+	if err := SaveProperty("present", "value"); err != nil {
+		t.Fatal(err)
+	}
+	values, err := LoadProperties(map[string]string{
+		"present": "default",
+		"missing": "fallback",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["present"] != "value" {
+		t.Fatalf("present = %q", values["present"])
+	}
+	if values["missing"] != "fallback" {
+		t.Fatalf("missing = %q", values["missing"])
+	}
+}

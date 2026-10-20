@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"pikapika/pikapika/database/comic_center"
 	"pikapika/pikapika/database/network_cache"
+	"sync"
 	"time"
 )
 
@@ -43,25 +44,67 @@ func notifyExport(str string) {
 	onEvent("EXPORT", str)
 }
 
-// 缓存接口
+type cacheFlight struct {
+	done  chan struct{}
+	value string
+	err   error
+}
+
+var cacheFlights = struct {
+	sync.Mutex
+	items map[string]*cacheFlight
+}{items: map[string]*cacheFlight{}}
+
+// 缓存接口：新鲜缓存直接返回；过期缓存先返回并后台刷新；同 key 请求合并。
 func cacheable(key string, expire time.Duration, reload func() (interface{}, error)) (string, error) {
-	// CACHE
-	cache := network_cache.LoadCache(key, expire)
-	if cache != "" {
+	if cache := network_cache.LoadCache(key, expire); cache != "" {
 		return cache, nil
 	}
-	// obj
+	if stale, ok := network_cache.LoadAnyCache(key); ok {
+		go refreshCache(key, reload)
+		return stale, nil
+	}
+	return loadCacheOnce(key, reload)
+}
+
+func refreshCache(key string, reload func() (interface{}, error)) {
+	if _, err := loadCacheOnce(key, reload); err == nil {
+		onEvent("CACHE_REFRESH", key)
+	}
+}
+
+func loadCacheOnce(key string, reload func() (interface{}, error)) (string, error) {
+	cacheFlights.Lock()
+	if flight, ok := cacheFlights.items[key]; ok {
+		cacheFlights.Unlock()
+		<-flight.done
+		return flight.value, flight.err
+	}
+	flight := &cacheFlight{done: make(chan struct{})}
+	cacheFlights.items[key] = flight
+	cacheFlights.Unlock()
+
+	value, err := reloadAndSave(key, reload)
+	flight.value = value
+	flight.err = err
+	close(flight.done)
+
+	cacheFlights.Lock()
+	delete(cacheFlights.items, key)
+	cacheFlights.Unlock()
+	return value, err
+}
+
+func reloadAndSave(key string, reload func() (interface{}, error)) (string, error) {
 	obj, err := reload()
 	if err != nil {
 		return "", err
 	}
 	buff, err := json.Marshal(obj)
-	// push to cache
 	if err != nil {
 		return "", err
 	}
-	// return
-	cache = string(buff)
+	cache := string(buff)
 	network_cache.SaveCache(key, cache)
 	return cache, nil
 }

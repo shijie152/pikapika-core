@@ -46,6 +46,29 @@ func LoadProperty(name string, defaultValue string) (string, error) {
 	panic(errors.New("?"))
 }
 
+// LoadProperties reads many properties with one database query and merges defaults.
+func LoadProperties(defaults map[string]string) (map[string]string, error) {
+	mutex.Lock()
+	defer mutex.Unlock()
+	result := make(map[string]string, len(defaults))
+	keys := make([]string, 0, len(defaults))
+	for key, value := range defaults {
+		result[key] = value
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return result, nil
+	}
+	var values []Property
+	if err := db.Where("k IN ?", keys).Find(&values).Error; err != nil {
+		return nil, err
+	}
+	for _, value := range values {
+		result[value.K] = value.V
+	}
+	return result, nil
+}
+
 func SaveProperty(name string, value string) error {
 	mutex.Lock()
 	defer mutex.Unlock()

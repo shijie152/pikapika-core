@@ -80,6 +80,18 @@ func loadProperty(params string) (string, error) {
 	return properties.LoadProperty(paramsStruct.Name, paramsStruct.DefaultValue)
 }
 
+func loadProperties(params string) (string, error) {
+	var defaults map[string]string
+	if err := json.Unmarshal([]byte(params), &defaults); err != nil {
+		return "", err
+	}
+	values, err := properties.LoadProperties(defaults)
+	if err != nil {
+		return "", err
+	}
+	return serialize(values, nil)
+}
+
 func saveDownloadAndExportPath(value string) error {
 	err := properties.SaveProperty("downloadAndExportPath", value)
 	if err == nil {
@@ -613,6 +625,8 @@ func FlatInvoke(method string, params string) (string, error) {
 		return "", saveProperty(params)
 	case "loadProperty":
 		return loadProperty(params)
+	case "loadProperties":
+		return loadProperties(params)
 	case "setSwitchAddress":
 		return "", setSwitchAddress(params)
 	case "getSwitchAddress":

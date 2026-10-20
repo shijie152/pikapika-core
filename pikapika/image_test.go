@@ -160,3 +160,34 @@ func readFileBytes(t *testing.T, p string) []byte {
 	}
 	return b
 }
+
+func TestDecodeFromUrlFallsBackToOriginalServer(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	var buff bytes.Buffer
+	png.Encode(&buff, img)
+	working := newMockImageServer(t, buff.Bytes())
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(failing.Close)
+
+	oldClient := imageHttpClient
+	oldSwitch := imageSwitchAddress
+	oldMirror, hadMirror := imageSwitchAddresses[99]
+	imageHttpClient = working.Client()
+	imageSwitchAddress = 99
+	imageSwitchAddresses[99] = failing.URL
+	t.Cleanup(func() {
+		imageHttpClient = oldClient
+		imageSwitchAddress = oldSwitch
+		if hadMirror {
+			imageSwitchAddresses[99] = oldMirror
+		} else {
+			delete(imageSwitchAddresses, 99)
+		}
+	})
+
+	if _, _, _, err := decodeFromUrl(working.URL, "a.png"); err != nil {
+		t.Fatalf("fallback should load from original server: %v", err)
+	}
+}

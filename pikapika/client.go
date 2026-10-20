@@ -147,37 +147,15 @@ func punchIn() (string, error) {
 }
 
 func categories() (string, error) {
-	key := "CATEGORIES"
-	expire := time.Hour * 3
-	cache := network_cache.LoadCache(key, expire)
-	if cache != "" {
-		return cache, nil
-	}
-	categories, err := client.Categories()
-	if err != nil {
-		return "", err
-	}
-	buff, _ := json.Marshal(&categories)
-	cache = string(buff)
-	network_cache.SaveCache(key, cache)
-	return cache, nil
+	return cacheable("CATEGORIES", time.Hour*3, func() (interface{}, error) {
+		return client.Categories()
+	})
 }
 
 func collections(_ string) (string, error) {
-	key := "COLLECTIONS"
-	expire := time.Hour * 3
-	cache := network_cache.LoadCache(key, expire)
-	if cache != "" {
-		return cache, nil
-	}
-	collections, err := client.Collections()
-	if err != nil {
-		return "", err
-	}
-	buff, _ := json.Marshal(&collections)
-	cache = string(buff)
-	network_cache.SaveCache(key, cache)
-	return cache, nil
+	return cacheable("COLLECTIONS", time.Hour*3, func() (interface{}, error) {
+		return client.Collections()
+	})
 }
 
 func comics(params string) (string, error) {
@@ -250,33 +228,16 @@ func leaderboard(typeName string) (string, error) {
 }
 
 func comicInfo(comicId string) (string, error) {
-	var err error
-	var comic *source.ComicInfo
-	// cache
 	key := fmt.Sprintf("COMIC_INFO$%s", comicId)
-	expire := time.Hour * 24 * 7
-	cache := network_cache.LoadCache(key, expire)
-	if cache != "" {
-		var co source.ComicInfo
-		err = json.Unmarshal([]byte(cache), &co)
-		if err != nil {
-			panic(err)
-			return "", err
-		}
-		comic = &co
-	} else {
-		// get
-		comic, err = client.ComicInfo(comicId)
-		if err != nil {
-			return "", err
-		}
-		var buff []byte
-		buff, err = json.Marshal(comic)
-		if err != nil {
-			return "", err
-		}
-		cache = string(buff)
-		network_cache.SaveCache(key, cache)
+	cache, err := cacheable(key, time.Hour*24*7, func() (interface{}, error) {
+		return client.ComicInfo(comicId)
+	})
+	if err != nil {
+		return "", err
+	}
+	var comic source.ComicInfo
+	if err = json.Unmarshal([]byte(cache), &comic); err != nil {
+		return "", err
 	}
 	// 标记历史记录
 	view := comic_center.ComicView{}

@@ -81,14 +81,7 @@ func decodeFromFile(path string) ([]byte, image.Image, string, error) {
 	return b, i, f, e
 }
 
-func fetchImageBytes(fileServer string, path string) ([]byte, error) {
-	useClient := imageHttpClient
-	if imageSwitchAddress == -1 {
-		useClient = &client.Client
-	}
-	if server, ok := imageSwitchAddresses[imageSwitchAddress]; ok {
-		fileServer = server
-	}
+func fetchOnce(httpClient *http.Client, fileServer string, path string) ([]byte, error) {
 	m := takeMutex()
 	m.Lock()
 	defer m.Unlock()
@@ -96,7 +89,7 @@ func fetchImageBytes(fileServer string, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	response, err := useClient.Do(request)
+	response, err := httpClient.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +98,34 @@ func fetchImageBytes(fileServer string, path string) ([]byte, error) {
 		return nil, errors.New("code is not 200")
 	}
 	return ioutil.ReadAll(response.Body)
+}
+
+func fetchImageBytes(fileServer string, path string) ([]byte, error) {
+	useClient := imageHttpClient
+	if imageSwitchAddress == -1 {
+		useClient = &client.Client
+	}
+	servers := []string{fileServer}
+	if server, ok := imageSwitchAddresses[imageSwitchAddress]; ok && imageSwitchAddress != -1 {
+		servers = []string{server, fileServer}
+	}
+	var lastErr error
+	for _, server := range servers {
+		for attempt := 0; attempt < 2; attempt++ {
+			buff, err := fetchOnce(useClient, server, path)
+			if err == nil {
+				return buff, nil
+			}
+			lastErr = err
+			if attempt == 0 {
+				time.Sleep(120 * time.Millisecond)
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("image request failed")
+	}
+	return nil, lastErr
 }
 
 // 下载图片并decode
