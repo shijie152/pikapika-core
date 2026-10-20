@@ -41,10 +41,14 @@ func init() {
 	}
 	imageHttpClient = &http.Client{
 		Transport: &http.Transport{
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          20,
+			MaxIdleConnsPerHost:   10,
+			MaxConnsPerHost:       10,
 			TLSHandshakeTimeout:   time.Second * 10,
-			ExpectContinueTimeout: time.Second * 10,
+			ExpectContinueTimeout: time.Second,
 			ResponseHeaderTimeout: time.Second * 10,
-			IdleConnTimeout:       time.Second * 10,
+			IdleConnTimeout:       time.Second * 30,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				return dialer.DialContext(ctx, network, addr)
 			},
@@ -77,8 +81,7 @@ func decodeFromFile(path string) ([]byte, image.Image, string, error) {
 	return b, i, f, e
 }
 
-// 下载图片并decode
-func decodeFromUrl(fileServer string, path string) ([]byte, image.Image, string, error) {
+func fetchImageBytes(fileServer string, path string) ([]byte, error) {
 	useClient := imageHttpClient
 	if imageSwitchAddress == -1 {
 		useClient = &client.Client
@@ -91,17 +94,22 @@ func decodeFromUrl(fileServer string, path string) ([]byte, image.Image, string,
 	defer m.Unlock()
 	request, err := http.NewRequest("GET", fileServer+"/static/"+path, nil)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
 	response, err := useClient.Do(request)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {
-		return nil, nil, "", errors.New("code is not 200")
+		return nil, errors.New("code is not 200")
 	}
-	buff, err := ioutil.ReadAll(response.Body)
+	return ioutil.ReadAll(response.Body)
+}
+
+// 下载图片并decode
+func decodeFromUrl(fileServer string, path string) ([]byte, image.Image, string, error) {
+	buff, err := fetchImageBytes(fileServer, path)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -110,6 +118,19 @@ func decodeFromUrl(fileServer string, path string) ([]byte, image.Image, string,
 		return nil, nil, "", err
 	}
 	return buff, img, format, err
+}
+
+// 只读取图片头信息，用于浏览缓存尺寸。
+func decodeConfigFromUrl(fileServer string, path string) ([]byte, image.Config, string, error) {
+	buff, err := fetchImageBytes(fileServer, path)
+	if err != nil {
+		return nil, image.Config{}, "", err
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(buff))
+	if err != nil {
+		return nil, image.Config{}, "", err
+	}
+	return buff, config, format, nil
 }
 
 // decodeFromCache 仅下载使用

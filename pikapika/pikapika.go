@@ -293,7 +293,7 @@ func remoteImagePreload(params string) error {
 }
 
 func decodeAndSaveImage(fileServer string, path string) (*comic_center.RemoteImage, error) {
-	buff, img, format, err := decodeFromUrl(fileServer, path)
+	buff, config, format, err := decodeConfigFromUrl(fileServer, path)
 	if err != nil {
 		println(fmt.Sprintf("decode error : %s/static/%s %s", fileServer, path, err.Error()))
 		return nil, err
@@ -315,8 +315,8 @@ func decodeAndSaveImage(fileServer string, path string) (*comic_center.RemoteIma
 		Path:       path,
 		FileSize:   int64(len(buff)),
 		Format:     format,
-		Width:      int32(img.Bounds().Dx()),
-		Height:     int32(img.Bounds().Dy()),
+		Width:      int32(config.Width),
+		Height:     int32(config.Height),
 		LocalPath:  local,
 	}
 	err = comic_center.SaveRemoteImage(&remote)
