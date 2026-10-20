@@ -2,6 +2,7 @@ package pikapika
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -53,6 +54,18 @@ func TestCacheableReturnsStaleAndRefreshes(t *testing.T) {
 	network_cache.InitDBConnect(t.TempDir())
 	key := "TEST_STALE_" + t.Name()
 	network_cache.SaveCache(key, `{"value":"stale"}`)
+	refreshEvent := make(chan struct{})
+	oldNotify := EventNotify
+	EventNotify = func(message string) {
+		if strings.Contains(message, "CACHE_REFRESH") {
+			select {
+			case <-refreshEvent:
+			default:
+				close(refreshEvent)
+			}
+		}
+	}
+	t.Cleanup(func() { EventNotify = oldNotify })
 
 	refreshed := make(chan struct{})
 	var calls int32
@@ -86,6 +99,11 @@ func TestCacheableReturnsStaleAndRefreshes(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&calls); got != 1 {
 		t.Fatalf("reload called %d times, want 1", got)
+	}
+	select {
+	case <-refreshEvent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("CACHE_REFRESH event was not emitted")
 	}
 }
 

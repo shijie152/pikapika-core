@@ -111,16 +111,20 @@ func fetchImageBytes(fileServer string, path string) ([]byte, error) {
 	}
 	var lastErr error
 	for _, server := range servers {
-		for attempt := 0; attempt < 2; attempt++ {
-			buff, err := fetchOnce(useClient, server, path)
-			if err == nil {
-				return buff, nil
-			}
-			lastErr = err
-			if attempt == 0 {
-				time.Sleep(120 * time.Millisecond)
-			}
+		buff, err := fetchOnce(useClient, server, path)
+		if err == nil {
+			return buff, nil
 		}
+		lastErr = err
+	}
+	// One retry after trying every configured source.
+	time.Sleep(120 * time.Millisecond)
+	if len(servers) > 0 {
+		buff, err := fetchOnce(useClient, servers[len(servers)-1], path)
+		if err == nil {
+			return buff, nil
+		}
+		lastErr = err
 	}
 	if lastErr == nil {
 		lastErr = errors.New("image request failed")
