@@ -260,6 +260,32 @@ func TestGetLocalFavoriteComicData(t *testing.T) {
 	}
 }
 
+func TestGetLocalFavoriteComicsData(t *testing.T) {
+	setupDataTest(t)
+	folder, _ := local_favorite.CreateFolder("f")
+	local_favorite.AddComic("gc1", folder.ID, `{"id":"gc1"}`)
+	local_favorite.AddComic("gc2", folder.ID, `{"id":"gc2"}`)
+
+	out, err := getLocalFavoriteComics(`["gc1","gc2","missing"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var comics []local_favorite.LocalFavoriteComic
+	if err := json.Unmarshal([]byte(out), &comics); err != nil {
+		t.Fatal(err)
+	}
+	if len(comics) != 2 {
+		t.Fatalf("comics = %+v", comics)
+	}
+	seen := map[string]bool{}
+	for _, comic := range comics {
+		seen[comic.ComicId] = true
+	}
+	if !seen["gc1"] || !seen["gc2"] {
+		t.Fatalf("comics = %+v", comics)
+	}
+}
+
 // ---------- 批量下载 (downloadAll) ----------
 
 func TestDownloadAllBatch(t *testing.T) {

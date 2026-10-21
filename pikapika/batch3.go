@@ -10,8 +10,8 @@ import (
 	"path"
 	"pikapika/pikapika/database/comic_center"
 	"pikapika/pikapika/database/local_favorite"
-	"pikapika/pikapika/database/properties"
 	"pikapika/pikapika/database/network_cache"
+	"pikapika/pikapika/database/properties"
 	"pikapika/pikapika/utils"
 	"strconv"
 	"sync"
@@ -248,6 +248,18 @@ func getLocalFavoriteComic(comicId string) (string, error) {
 		return "", nil
 	}
 	return serialize(comic, nil)
+}
+
+func getLocalFavoriteComics(params string) (string, error) {
+	var comicIds []string
+	if err := json.Unmarshal([]byte(params), &comicIds); err != nil {
+		return "", err
+	}
+	comics, err := local_favorite.GetComics(comicIds)
+	if err != nil {
+		return "", err
+	}
+	return serialize(comics, nil)
 }
 
 // ---------- 分流地址 ----------

@@ -968,6 +968,8 @@ func FlatInvoke(method string, params string) (string, error) {
 		return leaderboardOfKnight()
 	case "getLocalFavoriteComic":
 		return getLocalFavoriteComic(params)
+	case "getLocalFavoriteComics":
+		return getLocalFavoriteComics(params)
 	case "reloadSwitchAddress":
 		return "", reloadSwitchAddress()
 	case "resetSwitchAddress":

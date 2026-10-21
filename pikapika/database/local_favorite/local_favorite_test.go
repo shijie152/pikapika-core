@@ -111,6 +111,23 @@ func TestMoveComics(t *testing.T) {
 	}
 }
 
+func TestGetComics(t *testing.T) {
+	newTestDB(t)
+	f, _ := CreateFolder("f")
+	AddComic("a", f.ID, "{}")
+	AddComic("b", f.ID, "{}")
+	AddComic("deleted", f.ID, "{}")
+	RemoveComic("deleted")
+
+	comics, err := GetComics([]string{"a", "b", "deleted", "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(comics) != 2 {
+		t.Fatalf("GetComics = %+v", comics)
+	}
+}
+
 func TestMergeAll(t *testing.T) {
 	newTestDB(t)
 	f1, _ := CreateFolder("old")

@@ -15,11 +15,11 @@ var mutex = sync.Mutex{}
 var db *gorm.DB
 
 type LocalFavoriteFolder struct {
-	ID        string    `gorm:"primarykey" json:"id"`
-	Name      string    `gorm:"index:idx_name" json:"name"`
-	CreatedAt int64     `json:"createdAt"`
-	UpdatedAt int64     `json:"updatedAt"`
-	DeletedAt int64     `json:"deletedAt"`
+	ID        string `gorm:"primarykey" json:"id"`
+	Name      string `gorm:"index:idx_name" json:"name"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	DeletedAt int64  `json:"deletedAt"`
 }
 
 type LocalFavoriteComic struct {
@@ -221,6 +221,20 @@ func GetComic(comicId string) (*LocalFavoriteComic, error) {
 		return nil, err
 	}
 	return &comic, nil
+}
+
+func GetComics(comicIds []string) ([]LocalFavoriteComic, error) {
+	if len(comicIds) == 0 {
+		return []LocalFavoriteComic{}, nil
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	var comics []LocalFavoriteComic
+	err := db.Where("comic_id IN ? AND deleted_at = 0", comicIds).Find(&comics).Error
+	if err != nil {
+		return nil, err
+	}
+	return comics, nil
 }
 
 // MergeAll 用远端数据整体替换本地（folder + comic 全量）
