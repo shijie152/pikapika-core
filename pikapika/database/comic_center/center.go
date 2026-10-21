@@ -275,8 +275,8 @@ func ListDownloadPictureByEpId(epId string) ([]ComicDownloadPicture, error) {
 }
 
 func AllDownloads() (*[]ComicDownload, error) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	var downloads []ComicDownload
 	err := db.Table("comic_downloads").
 		Joins("LEFT JOIN comic_views ON comic_views.id = comic_downloads.id").
@@ -467,8 +467,8 @@ func ResetAll() error {
 }
 
 func ViewLogPage(offset int, limit int) (*[]ComicView, error) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	var list []ComicView
 	err := db.Offset(offset).Limit(limit).Order("last_view_time DESC").Find(&list).Error
 	return &list, err

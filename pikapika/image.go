@@ -22,6 +22,8 @@ var busMutex *sync.Mutex
 var subMutexes []*sync.Mutex
 var imageHttpClient *http.Client
 
+const imageDownloadConcurrency = 8
+
 // imageSwitchAddress
 // 图片的分流直接使用 switchAddressPattern 可以正常使用
 // 通过ping发现图片的分流地址与ip一致
@@ -36,7 +38,7 @@ var imageSwitchAddress int
 
 func init() {
 	busMutex = &sync.Mutex{}
-	for i := 0; i < 5; i++ {
+	for i := 0; i < imageDownloadConcurrency; i++ {
 		subMutexes = append(subMutexes, &sync.Mutex{})
 	}
 	imageHttpClient = &http.Client{
@@ -60,7 +62,7 @@ func newImageTransport(dial func(context.Context, string, string) (net.Conn, err
 	}
 }
 
-// takeMutex 下载图片获取一个锁, 这样只能同时下载5张图片
+// takeMutex limits parallel image downloads across all callers.
 func takeMutex() *sync.Mutex {
 	busMutex.Lock()
 	defer busMutex.Unlock()

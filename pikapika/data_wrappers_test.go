@@ -130,6 +130,29 @@ func TestLoadViewData(t *testing.T) {
 	}
 }
 
+func TestLoadViewsData(t *testing.T) {
+	setupDataTest(t)
+	for _, id := range []string{"lv1", "lv2"} {
+		v := &comic_center.ComicView{}
+		v.ID = id
+		v.Title = id
+		if err := comic_center.ViewComicUpdateInfo(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := loadViews(`["lv1","lv2","missing"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var views []comic_center.ComicView
+	if err := json.Unmarshal([]byte(out), &views); err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 2 {
+		t.Fatalf("views = %+v", views)
+	}
+}
+
 func TestStoreViewEpData(t *testing.T) {
 	setupDataTest(t)
 	v := &comic_center.ComicView{}

@@ -656,6 +656,14 @@ func loadViewedList(params string) (string, error) {
 	return serialize(ids, nil)
 }
 
+func loadViews(params string) (string, error) {
+	var ids []string
+	if err := json.Unmarshal([]byte(params), &ids); err != nil {
+		return "", err
+	}
+	return serialize(comic_center.ViewedList(ids), nil)
+}
+
 func FlatInvoke(method string, params string) (string, error) {
 	if debugFlatInvoke {
 		println("FLATINVOKE >>>", method, "|", truncateStr(params, 60))
@@ -944,6 +952,8 @@ func FlatInvoke(method string, params string) (string, error) {
 		return defaultHttpClientGet(params)
 	case "loadViewedList":
 		return loadViewedList(params)
+	case "loadViews":
+		return loadViews(params)
 	case "collections":
 		return collections(params)
 	case "downloadAll":

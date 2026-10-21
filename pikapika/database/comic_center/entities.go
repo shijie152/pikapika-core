@@ -46,7 +46,7 @@ type ComicInfo struct {
 
 type ComicView struct {
 	ComicInfo
-	LastViewTime        time.Time `json:"lastViewTime"`
+	LastViewTime        time.Time `gorm:"index" json:"lastViewTime"`
 	LastViewEpOrder     int32     `json:"lastViewEpOrder"`
 	LastViewEpTitle     string    `json:"lastViewEpTitle"`
 	LastViewPictureRank int32     `json:"lastViewPictureRank"`

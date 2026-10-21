@@ -320,6 +320,9 @@ func TestBackendDownloadImageAndViewContract(t *testing.T) {
 	if _, err := FlatInvoke("loadViewedList", `["c1","missing"]`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := FlatInvoke("loadViews", `["c1","missing"]`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := FlatInvoke("getLocalFavoriteComics", `["c1","missing"]`); err != nil {
 		t.Fatal(err)
 	}
