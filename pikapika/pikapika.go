@@ -412,46 +412,7 @@ func createDownload(params string) error {
 	if comic.Title == "" || len(epList) == 0 {
 		return errors.New("params error")
 	}
-	err := comic_center.CreateDownload(&comic, &epList)
-	if err != nil {
-		return err
-	}
-	// 创建文件夹
-	utils.Mkdir(downloadPath(comic.ID))
-	// 复制图标
-	downloadComicLogo(&comic)
-	notifyDownloads()
-	return nil
-}
-
-func downloadComicLogo(comic *comic_center.ComicDownload) {
-	lock := utils.HashLock(fmt.Sprintf("%s$%s", comic.ThumbFileServer, comic.ThumbPath))
-	lock.Lock()
-	defer lock.Unlock()
-	buff, image, format, err := decodeFromCache(comic.ThumbFileServer, comic.ThumbPath)
-	if err != nil {
-		buff, image, format, err = decodeFromUrl(comic.ThumbFileServer, comic.ThumbPath)
-	}
-	if err == nil {
-		comicLogoPath := path2.Join(comic.ID, "logo")
-		ioutil.WriteFile(downloadPath(comicLogoPath), buff, utils.CreateFileMode)
-		comic_center.UpdateDownloadLogo(
-			comic.ID,
-			int64(len(buff)),
-			format,
-			int32(image.Bounds().Dx()),
-			int32(image.Bounds().Dy()),
-			comicLogoPath,
-		)
-		comic.ThumbFileSize = int64(len(buff))
-		comic.ThumbFormat = format
-		comic.ThumbWidth = int32(image.Bounds().Dx())
-		comic.ThumbHeight = int32(image.Bounds().Dy())
-		comic.ThumbLocalPath = comicLogoPath
-	}
-	if err != nil {
-		println(err.Error())
-	}
+	return enqueueDownload(&comic, &epList)
 }
 
 func addDownload(params string) error {

@@ -119,7 +119,9 @@ func (w *downloadWorker) summaryDownload() {
 	if w.stopped() {
 		return
 	}
-	result, err := comic_center2.FinalizeDownload(w.comic.ID)
+	downloadEventChannelMutex.Lock()
+	defer downloadEventChannelMutex.Unlock()
+	result, err := finalizeDownload(w.comic.ID)
 	if err != nil {
 		panic(err)
 	}
@@ -127,7 +129,7 @@ func (w *downloadWorker) summaryDownload() {
 		return
 	}
 	w.comic = result
-	if result.DownloadFinished {
+	if result.DownloadFinished && result.ThumbLocalPath != "" {
 		downloadAndExportLogo(result)
 	}
 	downloadComicEventSend(result)

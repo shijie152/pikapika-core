@@ -18,6 +18,8 @@ func startTestQueue(t *testing.T) {
 	t.Helper()
 	running, threads, comics := downloadRunning, downloadThreadCount, downloadComicCount
 	pending, index, claimed, paused, deleting := pendingComics, pendingIndex, claimedComics, awaitingLogin, deletingComics
+	covers := pendingCovers
+	pendingCovers = map[string]bool{}
 	resetClaimState()
 	awaitingLogin = map[string]bool{}
 	deletingComics = map[string]bool{}
@@ -28,6 +30,7 @@ func startTestQueue(t *testing.T) {
 	t.Cleanup(func() {
 		cancel()
 		<-done
+		pendingCovers = covers
 		downloadRunning, downloadThreadCount, downloadComicCount = running, threads, comics
 		pendingComics, pendingIndex, claimedComics, awaitingLogin, deletingComics = pending, index, claimed, paused, deleting
 	})

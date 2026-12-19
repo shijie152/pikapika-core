@@ -60,6 +60,11 @@ func downloadBackground() {
 
 func downloadSupervisor(ctx context.Context) {
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		coverLoop(ctx)
+	}()
 	for slot := 0; slot < maxComicWorkers; slot++ {
 		wg.Add(1)
 		go func() {

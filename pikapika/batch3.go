@@ -12,7 +12,6 @@ import (
 	"pikapika/pikapika/database/local_favorite"
 	"pikapika/pikapika/database/network_cache"
 	"pikapika/pikapika/database/properties"
-	"pikapika/pikapika/utils"
 	"strconv"
 	"sync"
 	"time"
@@ -87,15 +86,7 @@ func downloadOne(comicId string) error {
 	if len(eps) == 0 {
 		return errors.New("no eps")
 	}
-	err = comic_center.CreateDownload(&download, &eps)
-	if err != nil {
-		return err
-	}
-	// 创建文件夹 + 复制图标
-	utils.Mkdir(downloadPath(download.ID))
-	downloadComicLogo(&download)
-	notifyDownloads()
-	return nil
+	return enqueueDownload(&download, &eps)
 }
 
 // ---------- 收藏自动下载同步 ----------
