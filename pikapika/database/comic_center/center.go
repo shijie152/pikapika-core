@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm/clause"
 	"path"
 	"pikapika/pikapika/utils"
+	"strings"
 	"sync"
 	"time"
 )
@@ -275,16 +276,33 @@ func ListDownloadPictureByEpId(epId string) ([]ComicDownloadPicture, error) {
 }
 
 func AllDownloads() (*[]ComicDownload, error) {
+	return FilterDownloads("", "")
+}
+
+func FilterDownloads(search, folder string) (*[]ComicDownload, error) {
 	mutex.RLock()
 	defer mutex.RUnlock()
-	var downloads []ComicDownload
-	err := db.Table("comic_downloads").
+	query := db.Table("comic_downloads").
 		Joins("LEFT JOIN comic_views ON comic_views.id = comic_downloads.id").
-		Select("comic_downloads.*").
-		Order("comic_views.last_view_time DESC").
-		Scan(&downloads).Error
-	// err := db.Find(&downloads).Error
+		Select("comic_downloads.*")
+	if folder != "" {
+		query = query.Where("comic_downloads.custom_folder = ?", folder)
+	}
+	if term := strings.TrimSpace(search); term != "" {
+		query = query.Where("(instr(lower(comic_downloads.title), lower(?)) > 0 OR instr(lower(comic_downloads.author), lower(?)) > 0)", term, term)
+	}
+	downloads := []ComicDownload{}
+	err := query.Order("comic_views.last_view_time DESC").Scan(&downloads).Error
 	return &downloads, err
+}
+
+func DownloadFolders() ([]string, error) {
+	mutex.RLock()
+	defer mutex.RUnlock()
+	names := []string{}
+	err := db.Model(&ComicDownload{}).Where("custom_folder <> ?", "").
+		Distinct().Order("custom_folder").Pluck("custom_folder", &names).Error
+	return names, err
 }
 
 func LoadFirstNeedDownload() (*ComicDownload, error) {

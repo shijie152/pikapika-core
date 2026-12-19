@@ -460,8 +460,17 @@ func loadDownloadComic(comicId string) (string, error) {
 	return serialize(download, err)
 }
 
-func allDownloads() (string, error) {
-	return serialize(comic_center.AllDownloads())
+func allDownloads(params string) (string, error) {
+	var filter struct {
+		Search       string `json:"search"`
+		CustomFolder string `json:"customFolder"`
+	}
+	if params != "" {
+		if err := json.Unmarshal([]byte(params), &filter); err != nil {
+			return "", err
+		}
+	}
+	return serialize(comic_center.FilterDownloads(filter.Search, filter.CustomFolder))
 }
 
 func downloadEpList(comicId string) (string, error) {
@@ -777,6 +786,9 @@ func FlatInvoke(method string, params string) (string, error) {
 	case "mergeLocalFavoritesFromWebDav":
 		return "", mergeLocalFavoritesFromWebDav(params)
 	case "allCustomFolders":
+		if params == "downloads" {
+			return serialize(comic_center.DownloadFolders())
+		}
 		return allCustomFolders()
 	case "createLocalFavoriteFolder":
 		return createLocalFavoriteFolder(params)
@@ -846,7 +858,7 @@ func FlatInvoke(method string, params string) (string, error) {
 	case "loadDownloadComic":
 		return loadDownloadComic(params)
 	case "allDownloads":
-		return allDownloads()
+		return allDownloads(params)
 	case "deleteDownloadComic":
 		return "", deleteDownloadComic(params)
 	case "downloadEpList":

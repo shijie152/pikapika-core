@@ -656,3 +656,21 @@ func TestMoveDownloadToFolder(t *testing.T) {
 		t.Fatalf("m2 should keep old folder: %q", c.CustomFolder)
 	}
 }
+
+func TestDownloadComicIndexes(t *testing.T) {
+	dir := t.TempDir()
+	InitDBConnect(dir)
+	// 模拟旧库只有章节表的 comic_id 索引。
+	if err := db.Exec("DROP INDEX IF EXISTS idx_download_picture_comic_id").Error; err != nil {
+		t.Fatal(err)
+	}
+	InitDBConnect(dir)
+	for _, table := range []string{"comic_download_eps", "comic_download_pictures"} {
+		var count int
+		err := db.Raw(`SELECT count(*) FROM pragma_index_list(?) AS idx
+			JOIN pragma_index_info(idx.name) AS col WHERE col.name = 'comic_id'`, table).Scan(&count).Error
+		if err != nil || count != 1 {
+			t.Errorf("%s comic_id indexes = %d, err=%v", table, count, err)
+		}
+	}
+}

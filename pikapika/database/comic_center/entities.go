@@ -91,7 +91,7 @@ type ComicDownloadEp struct {
 
 type ComicDownloadPicture struct {
 	ID                   string    `gorm:"primarykey" json:"id"`
-	ComicId              string    `gorm:"index:idx_comic_id" json:"comicId"`
+	ComicId              string    `gorm:"index:idx_download_picture_comic_id" json:"comicId"`
 	EpId                 string    `gorm:"index:idx_ep_id" json:"epId"`
 	EpOrder              int32     `gorm:"index:idx_ep_order" json:"epOrder"`
 	RankInEp             int32     `json:"rankInEp"`

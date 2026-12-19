@@ -51,7 +51,7 @@ func TestAllDownloadsData(t *testing.T) {
 	mustDl(t, "d1")
 	mustDl(t, "d2")
 
-	out, err := allDownloads()
+	out, err := allDownloads("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestAllDownloadsData(t *testing.T) {
 		t.Fatalf("downloads = %d", len(list))
 	}
 	// 空列表
-	if out, _ := allDownloads(); out == "" {
+	if out, _ := allDownloads(""); out == "" {
 		t.Fatal("should not be empty")
 	}
 }
@@ -394,5 +394,41 @@ func TestConvertImageToJPEG100(t *testing.T) {
 	// 非法 JSON
 	if err := convertImageToJPEG100(`not-json`); err == nil {
 		t.Fatal("invalid json should error")
+	}
+}
+
+func TestDownloadFilters(t *testing.T) {
+	setupDataTest(t)
+	mustDl(t, "Atlas")
+	mustDl(t, "Atlas2")
+	mustDl(t, "Other")
+	if err := comic_center.MoveDownloadToFolder([]string{"Atlas", "Other"}, "书架"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local_favorite.CreateFolder("收藏"); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := FlatInvoke("allCustomFolders", "downloads"); err != nil || names != `["书架"]` {
+		t.Errorf("download folders = %s, %v", names, err)
+	}
+	for _, tc := range []struct {
+		params string
+		count  int
+	}{
+		{"", 3},
+		{`{"search":"atlas"}`, 2},
+		{`{"search":"zz987"}`, 0},
+		{`{"search":"%"}`, 0},
+		{`{"customFolder":"书架"}`, 2},
+		{`{"customFolder":"收藏"}`, 0},
+		{`{"search":" 下载ATLAS ","customFolder":"书架"}`, 1},
+	} {
+		out, err := FlatInvoke("allDownloads", tc.params)
+		var list []comic_center.ComicDownload
+		if err != nil || json.Unmarshal([]byte(out), &list) != nil || len(list) != tc.count {
+			t.Errorf("allDownloads(%s) returned %d items, want %d, err=%v", tc.params, len(list), tc.count, err)
+		} else if tc.count == 1 && list[0].ID != "Atlas" {
+			t.Errorf("unexpected match %s", list[0].ID)
+		}
 	}
 }
