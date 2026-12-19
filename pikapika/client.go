@@ -35,6 +35,18 @@ func InitClient() {
 
 var clientMu sync.RWMutex
 var client = source.Client{}
+
+// Keep a stable transport and token for all pages of one episode.
+func downloadClient() source.Client {
+	clientMu.RLock()
+	defer clientMu.RUnlock()
+	snapshot := client
+	if snapshot.Timeout <= 0 || snapshot.Timeout > 10*time.Second {
+		snapshot.Timeout = 10 * time.Second
+	}
+	return snapshot
+}
+
 var dialer = &net.Dialer{
 	Timeout:   30 * time.Second,
 	KeepAlive: 30 * time.Second,

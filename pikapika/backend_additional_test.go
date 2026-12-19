@@ -599,6 +599,7 @@ func TestBackendDownloadWorkerStateAndPictureFlow(t *testing.T) {
 	}
 	worker.ep = &ep
 	worker.summaryEp()
+	worker.summaryDownload()
 	if got, _ := comic_center.FindComicDownloadById("c1"); got == nil || !got.DownloadFinished {
 		t.Fatalf("summarized comic = %+v", got)
 	}
@@ -898,7 +899,7 @@ func TestBackendWorkerSingleCycleAndRetryBranches(t *testing.T) {
 		t.Fatalf("single-cycle comic = %+v", got)
 	}
 
-	// 有待下载图片时验证线程池的一轮完整执行（成功、递归收尾、章节/漫画汇总）。
+	// 有待下载图片时验证线程池的一轮完整执行（成功、章节/漫画汇总）。
 	flow := &comic_center.ComicDownload{}
 	flow.ID = "flow1"
 	flow.Title = "线程池漫画"
@@ -914,12 +915,12 @@ func TestBackendWorkerSingleCycleAndRetryBranches(t *testing.T) {
 	}
 	worker.comic = flow
 	worker.ep = &flowEp
-	worker.loadPicture()
+	worker.initComic()
 	if got, _ := comic_center.FindComicDownloadById(flow.ID); got == nil || !got.DownloadFinished {
 		t.Fatalf("thread-pool comic = %+v", got)
 	}
 
-	// 未获取图片地址时，空 token 会走五次重试后将章节标为失败。
+	// 未获取图片地址时，空 token 不发出章节请求。
 	failed := &comic_center.ComicDownload{}
 	failed.ID = "retry1"
 	failed.Title = "重试漫画"

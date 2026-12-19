@@ -2,6 +2,8 @@ package pikapika
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"image"
 	"io/ioutil"
@@ -195,69 +197,64 @@ func (w *downloadWorker) loadComic() {
 	w.initComic()
 }
 
-// 初始化找到的下载任务 (worker 方法)
+// 先下载当前章节，再查下一章的图片地址。已完成的章节不重复计数。
 func (w *downloadWorker) initComic() {
-	// 检测是否需要停止
-	if downloadHasStop() {
-		time.Sleep(time.Second * 3)
+	if w.comic == nil || downloadHasStop() {
 		return
 	}
-	// 若没有漫画要下载则重新启动
-	if w.comic == nil {
-		println("没有找到要下载的漫画")
-		time.Sleep(time.Second * 3)
-		return
-	}
-	// 打印日志, 并向前端的eventChannel发送下载信息
-	println("正在下载漫画 " + w.comic.Title)
 	downloadComicEventSend(w.comic)
 	eps, err := comic_center2.ListDownloadEpByComicId(w.comic.ID)
 	if err != nil {
 		panic(err)
 	}
-	// 找到这个漫画需要下载的EP, 并搜索获取图片地址
-	for _, ep := range eps {
-		// FetchedPictures字段标志着这个章节的图片地址有没有获取过, 如果没有获取过就重新获取
-		if !ep.FetchedPictures {
-			println("正在获取章节的图片 " + w.comic.Title + " " + ep.Title)
-			// 搜索图片地址, 如果五次没有请求成功, 就不在请求
-			for i := 0; i < 5; i++ {
-				if client.Token == "" {
-					continue
+	for i := range eps {
+		if downloadHasStop() {
+			return
+		}
+		w.ep = &eps[i]
+		if w.ep.DownloadFinished || w.ep.DownloadFailed {
+			continue
+		}
+		if !w.ep.FetchedPictures {
+			if err := w.fetchPictures(w.ep); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return
 				}
-				err := w.fetchPictures(&ep)
-				if err != nil {
-					println(err.Error())
-					continue
-				}
-				ep.FetchedPictures = true
-				break
-			}
-			// 如果未能获取图片地址, 则直接置为失败
-			if !ep.FetchedPictures {
-				println("章节的图片获取失败 " + w.comic.Title + " " + ep.Title)
-				err = comic_center2.EpFailed(ep.ID)
-				if err != nil {
+				if err := comic_center2.EpFailed(w.ep.ID); err != nil {
 					panic(err)
 				}
-			} else {
-				println("章节的图片获取成功 " + w.comic.Title + " " + ep.Title)
-				w.comic.SelectedPictureCount = w.comic.SelectedPictureCount + ep.SelectedPictureCount
-				downloadComicEventSend(w.comic)
+				continue
 			}
+			w.comic.SelectedPictureCount += w.ep.SelectedPictureCount
+			downloadComicEventSend(w.comic)
 		}
+		if !w.loadPicture() {
+			return
+		}
+		w.summaryEp()
 	}
-	// 获取图片地址结束, 去初始化下载的章节
-	w.loadEp()
+	w.summaryDownload()
 }
 
 // 获取图片地址
 func (w *downloadWorker) fetchPictures(downloadEp *comic_center2.ComicDownloadEp) error {
 	var list []comic_center2.ComicDownloadPicture
-	// 官方的图片只能分页获取, 从第1页开始获取, 每页最多40张图片
-	page := 1
-	for true {
-		rsp, err := client.ComicPicturePage(w.comic.ID, int(downloadEp.EpOrder), page)
+	api := downloadClient()
+	if api.Token == "" {
+		return errors.New("login required")
+	}
+	// 单页失败时只重试该页。所有页面成功后再一次性写入。
+	for page := 1; ; page++ {
+		if downloadHasStop() {
+			return context.Canceled
+		}
+		rsp, err := api.ComicPicturePage(w.comic.ID, int(downloadEp.EpOrder), page)
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			if downloadHasStop() {
+				return context.Canceled
+			}
+			rsp, err = api.ComicPicturePage(w.comic.ID, int(downloadEp.EpOrder), page)
+		}
 		if err != nil {
 			return err
 		}
@@ -273,47 +270,18 @@ func (w *downloadWorker) fetchPictures(downloadEp *comic_center2.ComicDownloadEp
 			})
 		}
 		// 如果不是最后一页, 页码加1, 获取下一页
-		if rsp.Page < rsp.Pages {
-			page++
-			continue
+		if page >= rsp.Pages {
+			break
 		}
-		break
 	}
 	// 保存获取到的图片
 	err := comic_center2.FetchPictures(downloadEp.ComicId, downloadEp.ID, &list)
 	if err != nil {
 		panic(err)
 	}
+	downloadEp.FetchedPictures = true
 	downloadEp.SelectedPictureCount = int32(len(list))
 	return err
-}
-
-// 初始化下载 (worker 方法)
-func (w *downloadWorker) loadEp() {
-	// 周期停止检测
-	if downloadHasStop() {
-		time.Sleep(time.Second * 3)
-		return
-	}
-	// 找到第一个需要下载的章节并去处理 （未下载失败的, 且未完成下载的）
-	var err error
-	w.ep, err = comic_center2.LoadFirstNeedDownloadEp(w.comic.ID)
-	if err != nil {
-		panic(err)
-	}
-	w.initEp()
-}
-
-// 处理需要下载的EP
-func (w *downloadWorker) initEp() {
-	if w.ep == nil {
-		// 所有Ep都下完了, 汇总Download下载情况
-		w.summaryDownload()
-		return
-	}
-	// 没有下载完则去下载图片
-	println("正在下载章节 " + w.ep.Title)
-	w.loadPicture()
 }
 
 // EP下载汇总
@@ -355,53 +323,45 @@ func (w *downloadWorker) summaryDownload() {
 	// 去下载下一个漫画
 }
 
-// 加载需要下载的图片
-func (w *downloadWorker) loadPicture() {
-	// 暂停检测
-	if downloadHasStop() {
-		time.Sleep(time.Second * 3)
-		return
-	}
-	// 获取到这个章节需要下载的图片
-	downloadingPictures, err := comic_center2.LoadNeedDownloadPictures(w.ep.ID, downloadThreadFetch)
-	if err != nil {
-		panic(err)
-	}
-	// 如果不需要下载
-	if len(*downloadingPictures) == 0 {
-		// 所有图片都下完了, 汇总EP下载情况
-		w.summaryEp()
-		return
-	}
-	// 线程池
-	channel := make(chan int, downloadThreadCount)
-	defer close(channel)
-	wg := sync.WaitGroup{}
-	for i := 0; i < len(*downloadingPictures); i++ {
-		// 暂停检测
-		if downloadHasStop() {
-			wg.Wait()
-			time.Sleep(time.Second * 3)
-			return
+// 分批读取图片。退出前等待当前批次的写入，避免跨章节更新进度。
+func (w *downloadWorker) loadPicture() bool {
+	for !downloadHasStop() {
+		pictures, err := comic_center2.LoadNeedDownloadPictures(w.ep.ID, downloadThreadFetch)
+		if err != nil {
+			panic(err)
 		}
-		channel <- 0
+		if len(*pictures) == 0 {
+			return true
+		}
+		if !w.downloadBatch(*pictures) {
+			return false
+		}
+	}
+	return false
+}
+
+func (w *downloadWorker) downloadBatch(pictures []comic_center2.ComicDownloadPicture) bool {
+	slots := make(chan struct{}, max(1, min(downloadThreadCount, len(pictures))))
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for i := range pictures {
+		slots <- struct{}{}
+		if downloadHasStop() {
+			return false
+		}
 		wg.Add(1)
-		// 不放入携程, 防止i已经变化
-		picPoint := &((*downloadingPictures)[i])
-		go func() {
+		go func(picture *comic_center2.ComicDownloadPicture) {
 			defer wg.Done()
-			defer func() { <-channel }()
+			defer func() { <-slots }()
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					fmt.Printf("download picture panic: %v\n%s\n", recovered, debug.Stack())
 				}
 			}()
-			w.downloadPicture(picPoint)
-		}()
+			w.downloadPicture(picture)
+		}(&pictures[i])
 	}
-	wg.Wait()
-	// 再次新一轮的下载, 直至 len(*downloadingPictures) == 0
-	w.loadPicture()
+	return true
 }
 
 var downloadEventChannelMutex = sync.Mutex{}
@@ -480,6 +440,7 @@ func (w *downloadWorker) summaryEp() {
 	}
 	if over {
 		err = comic_center2.EpSuccess(w.ep.ComicId, w.ep.ID)
+		w.comic.DownloadEpCount++
 		if err != nil {
 			panic(err)
 		}
@@ -489,8 +450,6 @@ func (w *downloadWorker) summaryEp() {
 			panic(err)
 		}
 	}
-	// 去加载下一个EP
-	w.loadEp()
 }
 
 // 边下载边导出(导出路径)

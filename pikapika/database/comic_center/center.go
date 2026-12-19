@@ -332,11 +332,8 @@ func LoadNeedDownloadPictures(epId string, limit int) (*[]ComicDownloadPicture, 
 	mutex.Lock()
 	defer mutex.Unlock()
 	var pictures []ComicDownloadPicture
-	err := db.Find(
-		&pictures,
-		"ep_id = ? AND download_failed = 0 AND download_finished = 0 LIMIT ?",
-		epId, limit,
-	).Error
+	err := db.Where("ep_id = ? AND download_failed = 0 AND download_finished = 0", epId).
+		Order("rank_in_ep ASC").Limit(limit).Find(&pictures).Error
 	return &pictures, err
 }
 
