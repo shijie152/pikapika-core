@@ -20,7 +20,7 @@ const downloadThreadFetch = 100
 
 var errAwaitingLogin = errors.New("login required")
 
-// 先下载当前章节，再查下一章的图片地址。已完成的章节不重复计数。
+// 逐章下载。多线程模式下，当前章下载图片时，只提前查询下一章的地址。
 func (w *downloadWorker) initComic() {
 	if w.comic == nil || w.stopped() {
 		return
@@ -30,6 +30,13 @@ func (w *downloadWorker) initComic() {
 	if err != nil {
 		panic(err)
 	}
+	var pending <-chan error
+	defer func() {
+		// 暂停或删除任务时，等本章的后台查询结束再释放任务。
+		if pending != nil {
+			<-pending
+		}
+	}()
 	for i := range eps {
 		if w.stopped() {
 			return
@@ -38,8 +45,15 @@ func (w *downloadWorker) initComic() {
 		if w.ep.DownloadFinished || w.ep.DownloadFailed {
 			continue
 		}
-		if !w.ep.FetchedPictures {
-			if err := w.fetchPictures(w.ep); err != nil {
+		if pending != nil || !w.ep.FetchedPictures {
+			var err error
+			if pending != nil {
+				err = <-pending
+				pending = nil
+			} else {
+				err = w.fetchPictures(w.ep)
+			}
+			if err != nil {
 				if errors.Is(err, errAwaitingLogin) {
 					w.needsLogin = true
 					continue
@@ -55,6 +69,9 @@ func (w *downloadWorker) initComic() {
 			w.comic.SelectedPictureCount += w.ep.SelectedPictureCount
 			downloadComicEventSend(w.comic)
 		}
+		if i+1 < len(eps) && imageWorkerCount() > 1 {
+			pending = w.prefetchEpisode(&eps[i+1])
+		}
 		if !w.loadPicture() {
 			return
 		}
@@ -63,6 +80,23 @@ func (w *downloadWorker) initComic() {
 	if !w.needsLogin {
 		w.summaryDownload()
 	}
+}
+
+// 只有当前任务读写下一章。主循环读取查询结果后才会使用该章的图片信息。
+func (w *downloadWorker) prefetchEpisode(ep *comic_center2.ComicDownloadEp) <-chan error {
+	if ep.DownloadFinished || ep.DownloadFailed || ep.FetchedPictures {
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if v := recover(); v != nil {
+				done <- fmt.Errorf("episode lookup: %v", v)
+			}
+		}()
+		done <- w.fetchPictures(ep)
+	}()
+	return done
 }
 
 // 获取图片地址
