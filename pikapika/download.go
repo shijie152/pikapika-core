@@ -408,40 +408,23 @@ var downloadEventChannelMutex = sync.Mutex{}
 
 // 这里不能使用暂停检测, 多次检测会导致问题
 func (w *downloadWorker) downloadPicture(downloadingPicture *comic_center2.ComicDownloadPicture) {
-	// 下载图片, 最多重试5次
-	println("正在下载图片 " + fmt.Sprintf("%d", downloadingPicture.RankInEp))
-	for i := 0; i < 5; i++ {
-		err := w.downloadThePicture(downloadingPicture)
-		if err != nil {
-			continue
+	// 网络层负责切换线路和重试，磁盘错误不重复下载。
+	if err := w.downloadThePicture(downloadingPicture); err != nil {
+		if err := comic_center2.PictureFailed(downloadingPicture.ID); err != nil {
+			panic(err)
 		}
-		func() {
-			downloadEventChannelMutex.Lock()
-			defer downloadEventChannelMutex.Unlock()
-			// 对下载的漫画临时变量热更新并通知前端
-			downloadingPicture.DownloadFinished = true
-			w.ep.DownloadPictureCount = w.ep.DownloadPictureCount + 1
-			w.comic.DownloadPictureCount = w.comic.DownloadPictureCount + 1
-			downloadComicEventSend(w.comic)
-		}()
-		break
+		return
 	}
-	// 没能下载成功, 图片置为下载失败
-	if !downloadingPicture.DownloadFinished {
-		err := comic_center2.PictureFailed(downloadingPicture.ID)
-		if err != nil {
-			// ??? panic X channel ???
-			// panic(err)
-		}
-	}
+	downloadEventChannelMutex.Lock()
+	defer downloadEventChannelMutex.Unlock()
+	downloadingPicture.DownloadFinished = true
+	w.ep.DownloadPictureCount++
+	w.comic.DownloadPictureCount++
+	downloadComicEventSend(w.comic)
 }
 
 // 下载指定图片
 func (w *downloadWorker) downloadThePicture(picturePoint *comic_center2.ComicDownloadPicture) error {
-	// 为了不和页面前端浏览的数据冲突, 使用url做hash锁
-	lock := utils2.HashLock(fmt.Sprintf("%s$%s", picturePoint.FileServer, picturePoint.Path))
-	lock.Lock()
-	defer lock.Unlock()
 	// 图片保存位置使用相对路径储存, 使用绝对路径操作
 	picturePath := fmt.Sprintf("%s/%d/%d", picturePoint.ComicId, picturePoint.EpOrder, picturePoint.RankInEp)
 	realPath := downloadPath(picturePath)

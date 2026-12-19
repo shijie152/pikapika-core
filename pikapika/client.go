@@ -15,6 +15,7 @@ import (
 	"pikapika/pikapika/database/network_cache"
 	"pikapika/pikapika/database/properties"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,7 @@ func InitClient() {
 	changeProxyUrl(proxy)
 }
 
+var clientMu sync.RWMutex
 var client = source.Client{}
 var dialer = &net.Dialer{
 	Timeout:   30 * time.Second,
@@ -55,17 +57,19 @@ var switchAddress = 1
 
 // switchAddressForDial 返回当前分流地址: 优先使用 reloadSwitchAddress 同步的列表, 否则静态表
 func switchAddressForDial() string {
+	clientMu.RLock()
+	idx := switchAddress
+	clientMu.RUnlock()
 	raw, _ := properties.LoadProperty("switchAddresses", "")
 	if raw != "" {
 		var list []string
 		if err := json.Unmarshal([]byte(raw), &list); err == nil {
-			idx := switchAddress
 			if idx > 0 && idx <= len(list) {
 				return list[idx-1]
 			}
 		}
 	}
-	if sAddr, ok := switchAddresses[switchAddress]; ok {
+	if sAddr, ok := switchAddresses[idx]; ok {
 		return sAddr
 	}
 	return ""
@@ -90,6 +94,8 @@ func closeIdleTransport(transport http.RoundTripper) {
 }
 
 func changeProxyUrl(urlStr string) bool {
+	clientMu.Lock()
+	defer clientMu.Unlock()
 	oldClientTransport := client.Transport
 	oldImageTransport := imageHttpClient.Transport
 	if urlStr == "" {

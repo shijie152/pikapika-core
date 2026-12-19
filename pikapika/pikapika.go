@@ -184,11 +184,15 @@ func setSwitchAddress(nSwitchAddress string) error {
 	if err != nil {
 		return err
 	}
+	clientMu.Lock()
 	switchAddress = num
+	clientMu.Unlock()
 	return nil
 }
 
 func getSwitchAddress() (string, error) {
+	clientMu.RLock()
+	defer clientMu.RUnlock()
 	return strconv.Itoa(switchAddress), nil
 }
 
@@ -201,11 +205,15 @@ func setImageSwitchAddress(nSwitchAddress string) error {
 	if err != nil {
 		return err
 	}
+	clientMu.Lock()
 	imageSwitchAddress = num
+	clientMu.Unlock()
 	return nil
 }
 
 func getImageSwitchAddress() (string, error) {
+	clientMu.RLock()
+	defer clientMu.RUnlock()
 	return strconv.Itoa(imageSwitchAddress), nil
 }
 
@@ -284,30 +292,39 @@ func clearToken() error {
 	return nil
 }
 
-func remoteImageData(params string) (string, error) {
-	var paramsStruct struct {
-		FileServer string `json:"fileServer"`
-		Path       string `json:"path"`
+func loadRemoteImage(params string, touch bool) (*comic_center.RemoteImage, error) {
+	var ref struct {
+		FileServer string
+		Path       string
 	}
-	json.Unmarshal([]byte(params), &paramsStruct)
-	fileServer := paramsStruct.FileServer
-	path := paramsStruct.Path
-	lock := utils.HashLock(fmt.Sprintf("%s$%s", fileServer, path))
-	lock.Lock()
-	defer lock.Unlock()
-	cache := comic_center.FindRemoteImage(fileServer, path)
-	if cache == nil {
-		remote, err := decodeAndSaveImage(fileServer, path)
-		if err != nil {
-			return "", err
+	if err := json.Unmarshal([]byte(params), &ref); err != nil {
+		return nil, err
+	}
+	server, path := ref.FileServer, ref.Path
+	result, err, _ := remoteImageLoads.Do(server+"\x00"+path, func() (any, error) {
+		cache := comic_center.FindRemoteImage(server, path)
+		if cache == nil {
+			return decodeAndSaveImage(server, path)
 		}
-		cache = remote
-	} else if shouldTouchRemoteImage(cache) {
-		go func(id uint) {
-			if err := comic_center.UpdateTimeCacheImageTime(id); err != nil {
-				println(fmt.Sprintf("update image cache time: %s", err.Error()))
-			}
-		}(cache.ID)
+		if touch && shouldTouchRemoteImage(cache) {
+			go func(id uint) {
+				if err := comic_center.UpdateTimeCacheImageTime(id); err != nil {
+					println(err.Error())
+				}
+			}(cache.ID)
+		}
+		return cache, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result.(*comic_center.RemoteImage), nil
+}
+
+func remoteImageData(params string) (string, error) {
+	cache, err := loadRemoteImage(params, true)
+	if err != nil {
+		return "", err
 	}
 	display := DisplayImageData{
 		FileSize:  cache.FileSize,
@@ -320,21 +337,7 @@ func remoteImageData(params string) (string, error) {
 }
 
 func remoteImagePreload(params string) error {
-	var paramsStruct struct {
-		FileServer string `json:"fileServer"`
-		Path       string `json:"path"`
-	}
-	json.Unmarshal([]byte(params), &paramsStruct)
-	fileServer := paramsStruct.FileServer
-	path := paramsStruct.Path
-	lock := utils.HashLock(fmt.Sprintf("%s$%s", fileServer, path))
-	lock.Lock()
-	defer lock.Unlock()
-	cache := comic_center.FindRemoteImage(fileServer, path)
-	var err error
-	if cache == nil {
-		_, err = decodeAndSaveImage(fileServer, path)
-	}
+	_, err := loadRemoteImage(params, false)
 	return err
 }
 

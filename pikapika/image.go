@@ -4,25 +4,32 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	_ "golang.org/x/image/webp"
+	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"io/ioutil"
 	"net"
 	"net/http"
 	"pikapika/pikapika/database/comic_center"
-	"sync"
 	"time"
+
+	_ "golang.org/x/image/webp"
+	"golang.org/x/sync/singleflight"
 )
 
-var mutexCounter = -1
-var busMutex *sync.Mutex
-var subMutexes []*sync.Mutex
-var imageHttpClient *http.Client
+const (
+	imageDownloadConcurrency = 8
+	imageIdleTimeout         = 6 * time.Second
+	imageTotalTimeout        = time.Minute
+)
 
-const imageDownloadConcurrency = 8
+var imageSlots = make(chan struct{}, imageDownloadConcurrency)
+var imageTransfers singleflight.Group
+var remoteImageLoads singleflight.Group
+var imageHttpClient *http.Client
 
 // imageSwitchAddress
 // 图片的分流直接使用 switchAddressPattern 可以正常使用
@@ -37,10 +44,6 @@ var imageSwitchAddresses = map[int]string{
 var imageSwitchAddress int
 
 func init() {
-	busMutex = &sync.Mutex{}
-	for i := 0; i < imageDownloadConcurrency; i++ {
-		subMutexes = append(subMutexes, &sync.Mutex{})
-	}
 	imageHttpClient = &http.Client{
 		Transport: newImageTransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, addr)
@@ -62,14 +65,6 @@ func newImageTransport(dial func(context.Context, string, string) (net.Conn, err
 	}
 }
 
-// takeMutex limits parallel image downloads across all callers.
-func takeMutex() *sync.Mutex {
-	busMutex.Lock()
-	defer busMutex.Unlock()
-	mutexCounter = (mutexCounter + 1) % len(subMutexes)
-	return subMutexes[mutexCounter]
-}
-
 func decodeInfoFromBuff(buff []byte) (image.Image, string, error) {
 	buffer := bytes.NewBuffer(buff)
 	return image.Decode(buffer)
@@ -87,55 +82,112 @@ func decodeFromFile(path string) ([]byte, image.Image, string, error) {
 	return b, i, f, e
 }
 
-func fetchOnce(httpClient *http.Client, fileServer string, path string) ([]byte, error) {
-	m := takeMutex()
-	m.Lock()
-	defer m.Unlock()
-	request, err := http.NewRequest("GET", fileServer+"/static/"+path, nil)
+type imageStatusError int
+
+func (e imageStatusError) Error() string {
+	return fmt.Sprintf("image request failed with HTTP %d", int(e))
+}
+
+// A slow transfer can continue while it receives data. A stalled transfer
+// must release its slot even if the server already sent the headers.
+type imageReader struct {
+	io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (r imageReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.idle)
+	}
+	return n, err
+}
+
+func fetchOnce(ctx context.Context, httpClient *http.Client, fileServer, path string, idle time.Duration) ([]byte, error) {
+	select {
+	case imageSlots <- struct{}{}:
+		defer func() { <-imageSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	attempt, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	request, err := http.NewRequestWithContext(attempt, http.MethodGet, fileServer+"/static/"+path, nil)
 	if err != nil {
 		return nil, err
 	}
+	timer := time.AfterFunc(idle, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
 	response, err := httpClient.Do(request)
 	if err != nil {
+		if cause := context.Cause(attempt); cause != nil {
+			return nil, cause
+		}
 		return nil, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != 200 {
-		return nil, errors.New("code is not 200")
+	if response.StatusCode != http.StatusOK {
+		return nil, imageStatusError(response.StatusCode)
 	}
-	return ioutil.ReadAll(response.Body)
+	timer.Reset(idle)
+	data, err := io.ReadAll(imageReader{response.Body, timer, idle})
+	if cause := context.Cause(attempt); cause != nil {
+		return nil, cause
+	}
+	return data, err
 }
 
-func fetchImageBytes(fileServer string, path string) ([]byte, error) {
-	useClient := imageHttpClient
-	if imageSwitchAddress == -1 {
-		useClient = &client.Client
+func canRetryImage(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
 	}
-	servers := []string{fileServer}
-	if server, ok := imageSwitchAddresses[imageSwitchAddress]; ok && imageSwitchAddress != -1 {
-		servers = []string{server, fileServer}
+	var status imageStatusError
+	if errors.As(err, &status) {
+		return status == http.StatusRequestTimeout || status >= 500
 	}
-	var lastErr error
-	for _, server := range servers {
-		buff, err := fetchOnce(useClient, server, path)
-		if err == nil {
-			return buff, nil
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return !netErr.Timeout()
+	}
+	return errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+func fetchImageBytes(fileServer, path string) ([]byte, error) {
+	clientMu.RLock()
+	address := imageSwitchAddress
+	httpClient := *imageHttpClient
+	if address == -1 {
+		httpClient = client.Client
+	}
+	mirror := imageSwitchAddresses[address]
+	clientMu.RUnlock()
+
+	key := fmt.Sprintf("%d\x00%s\x00%s", address, fileServer, path)
+	data, err, _ := imageTransfers.Do(key, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), imageTotalTimeout)
+		defer cancel()
+		if mirror != "" && mirror != fileServer {
+			if buf, err := fetchOnce(ctx, &httpClient, mirror, path, imageIdleTimeout); err == nil {
+				return buf, nil
+			}
 		}
-		lastErr = err
-	}
-	// One retry after trying every configured source.
-	time.Sleep(120 * time.Millisecond)
-	if len(servers) > 0 {
-		buff, err := fetchOnce(useClient, servers[len(servers)-1], path)
-		if err == nil {
-			return buff, nil
+		buf, err := fetchOnce(ctx, &httpClient, fileServer, path, imageIdleTimeout)
+		if err == nil || !canRetryImage(err) {
+			return buf, err
 		}
-		lastErr = err
+		// Only the original source gets a second attempt. All callers share it.
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(120 * time.Millisecond):
+			return fetchOnce(ctx, &httpClient, fileServer, path, imageIdleTimeout)
+		}
+	})
+	if err != nil {
+		return nil, err
 	}
-	if lastErr == nil {
-		lastErr = errors.New("image request failed")
-	}
-	return nil, lastErr
+	return data.([]byte), nil
 }
 
 // 下载图片并decode
