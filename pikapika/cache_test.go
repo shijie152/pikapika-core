@@ -18,6 +18,11 @@ import (
 func TestShouldTouchRemoteImageThrottles(t *testing.T) {
 	image := &comic_center.RemoteImage{}
 	image.ID = 900001
+	t.Cleanup(func() {
+		remoteImageTouches.Lock()
+		defer remoteImageTouches.Unlock()
+		delete(remoteImageTouches.last, image.ID)
+	})
 	image.UpdatedAt = time.Now().Add(-2 * time.Hour)
 	if !shouldTouchRemoteImage(image) {
 		t.Fatal("old image should be touched")
