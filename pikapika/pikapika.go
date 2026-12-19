@@ -462,14 +462,27 @@ func loadDownloadComic(comicId string) (string, error) {
 
 func allDownloads(params string) (string, error) {
 	var filter struct {
-		Search       string `json:"search"`
-		CustomFolder string `json:"customFolder"`
+		Search         string   `json:"search"`
+		CustomFolder   string   `json:"customFolder"`
+		PageSize       int      `json:"pageSize"`
+		ExportableOnly bool     `json:"exportableOnly"`
+		IDs            []string `json:"ids"`
 	}
 	if params != "" {
 		if err := json.Unmarshal([]byte(params), &filter); err != nil {
 			return "", err
 		}
 	}
+	if filter.IDs != nil {
+		if filter.PageSize != 0 {
+			return "", errors.New("use either ids or pageSize")
+		}
+		return serialize(comic_center.ListDownloadCards(filter.IDs))
+	}
+	if filter.PageSize != 0 {
+		return serialize(comic_center.ListDownloadIndex(filter.Search, filter.CustomFolder, filter.ExportableOnly, filter.PageSize))
+	}
+	// Keep the original response for clients that request full records.
 	return serialize(comic_center.FilterDownloads(filter.Search, filter.CustomFolder))
 }
 

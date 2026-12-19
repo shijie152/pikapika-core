@@ -7,7 +7,6 @@ import (
 	"gorm.io/gorm/clause"
 	"path"
 	"pikapika/pikapika/utils"
-	"strings"
 	"sync"
 	"time"
 )
@@ -282,17 +281,8 @@ func AllDownloads() (*[]ComicDownload, error) {
 func FilterDownloads(search, folder string) (*[]ComicDownload, error) {
 	mutex.RLock()
 	defer mutex.RUnlock()
-	query := db.Table("comic_downloads").
-		Joins("LEFT JOIN comic_views ON comic_views.id = comic_downloads.id").
-		Select("comic_downloads.*")
-	if folder != "" {
-		query = query.Where("comic_downloads.custom_folder = ?", folder)
-	}
-	if term := strings.TrimSpace(search); term != "" {
-		query = query.Where("(instr(lower(comic_downloads.title), lower(?)) > 0 OR instr(lower(comic_downloads.author), lower(?)) > 0)", term, term)
-	}
 	downloads := []ComicDownload{}
-	err := query.Order("comic_views.last_view_time DESC").Scan(&downloads).Error
+	err := downloadQuery(search, folder).Select("comic_downloads.*").Scan(&downloads).Error
 	return &downloads, err
 }
 
