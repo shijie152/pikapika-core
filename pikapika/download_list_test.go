@@ -132,3 +132,47 @@ func BenchmarkDownloadList(b *testing.B) {
 		})
 	}
 }
+
+func TestDownloadCoversUseTheExistingImagePath(t *testing.T) {
+	setupDataTest(t)
+	oldDir := downloadDir
+	t.Cleanup(func() { downloadDir = oldDir })
+	downloadDir = t.TempDir()
+	const cover = "a/封面.jpg"
+	comic := &comic_center.ComicDownload{
+		ComicSimple: comic_center.ComicSimple{ID: "a"}, ThumbLocalPath: cover,
+	}
+	if err := comic_center.CreateDownload(comic, &[]comic_center.ComicDownloadEp{}); err != nil {
+		t.Fatal(err)
+	}
+	mustDl(t, "b")
+	path, err := FlatInvoke("downloadImagePath", cover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, params := range []string{`{"pageSize":2}`, `{"ids":["b","a"]}`, `{}`} {
+		out, err := FlatInvoke("allDownloads", params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct{ Items []map[string]any }
+		if strings.HasPrefix(out, "[") {
+			err = json.Unmarshal([]byte(out), &result.Items)
+		} else {
+			err = json.Unmarshal([]byte(out), &result)
+		}
+		if err != nil || len(result.Items) != 2 {
+			t.Fatalf("%s: %d cards, err=%v", params, len(result.Items), err)
+		}
+		for _, card := range result.Items {
+			fullPath, hasPath := card["thumbFilePath"]
+			if card["id"] == "a" && params != "{}" {
+				if fullPath != path || card["thumbLocalPath"] != cover {
+					t.Errorf("%s: expected a cover at %s, got %v", params, path, fullPath)
+				}
+			} else if hasPath {
+				t.Errorf("%s: unexpected cover path for %s", params, card["id"])
+			}
+		}
+	}
+}

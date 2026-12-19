@@ -17,6 +17,7 @@ type DownloadCard struct {
 	ThumbFileServer      string `json:"thumbFileServer"`
 	ThumbPath            string `json:"thumbPath"`
 	ThumbLocalPath       string `json:"thumbLocalPath"`
+	ThumbFilePath        string `gorm:"-" json:"thumbFilePath,omitempty"`
 	SelectedPictureCount int32  `json:"selectedPictureCount"`
 	DownloadPictureCount int32  `json:"downloadPictureCount"`
 	DownloadFinished     bool   `json:"downloadFinished"`

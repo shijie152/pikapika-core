@@ -460,6 +460,15 @@ func loadDownloadComic(comicId string) (string, error) {
 	return serialize(download, err)
 }
 
+// Resolve each cover once per page. Keep the relative path for older clients.
+func resolveDownloadCovers(cards []comic_center.DownloadCard) {
+	for i := range cards {
+		if cards[i].ThumbLocalPath != "" {
+			cards[i].ThumbFilePath = downloadPath(cards[i].ThumbLocalPath)
+		}
+	}
+}
+
 func allDownloads(params string) (string, error) {
 	var filter struct {
 		Search         string   `json:"search"`
@@ -477,10 +486,20 @@ func allDownloads(params string) (string, error) {
 		if filter.PageSize != 0 {
 			return "", errors.New("use either ids or pageSize")
 		}
-		return serialize(comic_center.ListDownloadCards(filter.IDs))
+		cards, err := comic_center.ListDownloadCards(filter.IDs)
+		if err != nil {
+			return "", err
+		}
+		resolveDownloadCovers(cards)
+		return serialize(cards, nil)
 	}
 	if filter.PageSize != 0 {
-		return serialize(comic_center.ListDownloadIndex(filter.Search, filter.CustomFolder, filter.ExportableOnly, filter.PageSize))
+		index, err := comic_center.ListDownloadIndex(filter.Search, filter.CustomFolder, filter.ExportableOnly, filter.PageSize)
+		if err != nil {
+			return "", err
+		}
+		resolveDownloadCovers(index.Items)
+		return serialize(index, nil)
 	}
 	// Keep the original response for clients that request full records.
 	return serialize(comic_center.FilterDownloads(filter.Search, filter.CustomFolder))
