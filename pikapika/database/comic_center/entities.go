@@ -63,7 +63,7 @@ type ComicDownload struct {
 	DownloadPictureCount int32     `json:"downloadPictureCount"`
 	DownloadFinished     bool      `json:"downloadFinished"`
 	DownloadFinishedTime time.Time `json:"downloadFinishedTime"`
-	DownloadFailed       bool      `json:"downloadFailed"`
+	DownloadFailed       bool      `gorm:"index:,where:download_failed IS NOT 0" json:"downloadFailed"`
 	Deleting             bool      `json:"deleting"`
 	ThumbFileSize        int64     `json:"thumbFileSize"`
 	ThumbFormat          string    `json:"thumbFormat"`
@@ -86,7 +86,7 @@ type ComicDownloadEp struct {
 	DownloadPictureCount int32     `json:"downloadPictureCount"`
 	DownloadFinished     bool      `json:"downloadFinish"`
 	DownloadFinishedTime time.Time `json:"downloadFinishTime"`
-	DownloadFailed       bool      `json:"downloadFailed"`
+	DownloadFailed       bool      `gorm:"index:,where:download_failed IS NOT 0" json:"downloadFailed"`
 }
 
 type ComicDownloadPicture struct {
@@ -97,7 +97,7 @@ type ComicDownloadPicture struct {
 	RankInEp             int32     `json:"rankInEp"`
 	DownloadFinished     bool      `json:"downloadFinish"`
 	DownloadFinishedTime time.Time `json:"downloadFinishTime"`
-	DownloadFailed       bool      `json:"downloadFailed"`
+	DownloadFailed       bool      `gorm:"index:,where:download_failed IS NOT 0" json:"downloadFailed"`
 	OriginalName         string
 	FileServer           string `gorm:"index:idx_fp,priority:1" json:"fileServer"`
 	Path                 string `gorm:"index:idx_fp,priority:2" json:"path"`

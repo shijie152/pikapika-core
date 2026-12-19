@@ -468,19 +468,14 @@ func ResetAll() error {
 	mutex.Lock()
 	defer mutex.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
-		err := tx.Model(&ComicDownload{}).Where("1 = 1").
-			Update("download_failed", false).Error
-		if err != nil {
-			return err
+		// Queue queries require zero. Include NULL flags from older databases.
+		for _, model := range []any{&ComicDownload{}, &ComicDownloadEp{}, &ComicDownloadPicture{}} {
+			if err := tx.Model(model).Where("download_failed IS NOT 0").
+				Update("download_failed", false).Error; err != nil {
+				return err
+			}
 		}
-		err = tx.Model(&ComicDownloadEp{}).Where("1 = 1").
-			Update("download_failed", false).Error
-		if err != nil {
-			return err
-		}
-		err = tx.Model(&ComicDownloadPicture{}).Where("1 = 1").
-			Update("download_failed", false).Error
-		return err
+		return nil
 	})
 }
 
