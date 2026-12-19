@@ -60,17 +60,15 @@ func TestLoadDownloadComicCount(t *testing.T) {
 
 func TestSaveDownloadThreadCount(t *testing.T) {
 	setupMainTest(t)
+	old := downloadThreadCount
+	defer func() { downloadThreadCount = old }()
 	saveDownloadThreadCount(6)
 	if v, _ := properties.LoadProperty("downloadThreadCount", ""); v != "6" {
 		t.Fatalf("saved = %q", v)
 	}
-	if downloadThreadCount != 6 {
-		t.Fatalf("global = %d", downloadThreadCount)
+	if imageWorkerCount() != 6 {
+		t.Fatal("new thread limit was not applied")
 	}
-	if !downloadRestart {
-		t.Fatal("saveDownloadThreadCount should set downloadRestart")
-	}
-	downloadRestart = false // 还原全局状态
 }
 
 // ---------- 本地收藏 flatInvoke 包装 ----------

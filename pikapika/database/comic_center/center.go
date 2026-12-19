@@ -211,13 +211,14 @@ func AddDownload(comic *ComicDownload, epList *[]ComicDownloadEp) error {
 			"chinese_team":        comic.ChineseTeam,
 			"tags":                comic.Tags,
 			"download_finished":   false, // restart
+			"download_failed":     false,
 		}).Error
 		if err != nil {
 			return err
 		}
 		err = tx.Exec(
-			"UPDATE comic_downloads SET eps_count = selected_ep_count + ? WHERE id = ?",
-			len(*epList), comic.ID,
+			"UPDATE comic_downloads SET eps_count = MAX(eps_count, selected_ep_count + ?), selected_ep_count = selected_ep_count + ? WHERE id = ?",
+			len(*epList), len(*epList), comic.ID,
 		).Error
 		if err != nil {
 			return err
@@ -371,6 +372,37 @@ func FetchPictures(comicId string, epId string, list *[]ComicDownloadPicture) er
 			len(*list), comicId,
 		).Error
 	})
+}
+
+// FinalizeDownload checks all episodes under the same lock as AddDownload.
+// A nil result leaves the comic in the queue for a new or reset episode.
+func FinalizeDownload(comicID string) (*ComicDownload, error) {
+	mutex.Lock()
+	defer mutex.Unlock()
+	var eps []ComicDownloadEp
+	if err := db.Select("download_finished", "download_failed").Where("comic_id = ?", comicID).Find(&eps).Error; err != nil {
+		return nil, err
+	}
+	failed := false
+	for _, ep := range eps {
+		if !ep.DownloadFinished && !ep.DownloadFailed {
+			return nil, nil
+		}
+		failed = failed || ep.DownloadFailed
+	}
+	fields := map[string]any{"download_finished": !failed, "download_failed": failed}
+	if !failed {
+		fields["download_finished_time"] = time.Now()
+	}
+	result := db.Model(&ComicDownload{}).Where("id = ? AND deleting = 0", comicID).Updates(fields)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return nil, result.Error
+	}
+	var comic ComicDownload
+	if err := db.First(&comic, "id = ?", comicID).Error; err != nil {
+		return nil, err
+	}
+	return &comic, nil
 }
 
 func DownloadFailed(comicId string) error {

@@ -10,11 +10,21 @@ import (
 
 // EventNotify EventChannel 总线
 var EventNotify func(message string)
+var eventMu sync.RWMutex
+
+// SetEventNotify lets the host register a listener after downloads start.
+func SetEventNotify(notify func(string)) {
+	eventMu.Lock()
+	EventNotify = notify
+	eventMu.Unlock()
+}
 
 // 所有的EventChannel都是从这里发出, 格式为json, function代表了是什么事件, content是消息的内容
 // 消息传到前端后由前端调度分发
 func onEvent(function string, content string) {
+	eventMu.RLock()
 	event := EventNotify
+	eventMu.RUnlock()
 	if event != nil {
 		message := map[string]string{
 			"function": function,

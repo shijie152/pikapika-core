@@ -532,26 +532,21 @@ func TestBackendExportImportFormats(t *testing.T) {
 
 func TestBackendDownloadWorkerStateAndPictureFlow(t *testing.T) {
 	setupBackendContract(t)
-	oldRunning, oldRestart := downloadRunning, downloadRestart
+	oldRunning := downloadRunning
 	oldPending, oldIndex := pendingComics, pendingIndex
 	oldClaimed := claimedComics
 	defer func() {
-		downloadRunning, downloadRestart = oldRunning, oldRestart
+		downloadRunning = oldRunning
 		pendingComics, pendingIndex = oldPending, oldIndex
 		claimedComics = oldClaimed
 	}()
 
 	downloadRunning = false
-	downloadRestart = false
-	if !downloadHasStop() {
+	if !(&downloadWorker{}).stopped() {
 		t.Fatal("stopped worker should stop")
 	}
 	downloadRunning = true
-	downloadRestart = true
-	if !downloadHasStop() || downloadRestart {
-		t.Fatal("restart flag should stop once and clear")
-	}
-	if downloadHasStop() {
+	if (&downloadWorker{}).stopped() {
 		t.Fatal("running worker should continue")
 	}
 
@@ -870,7 +865,6 @@ func TestBackendWorkerSingleCycleAndRetryBranches(t *testing.T) {
 		pendingComics, pendingIndex, claimedComics = oldPending, oldIndex, oldClaimed
 	}()
 	downloadRunning = true
-	downloadRestart = false
 	pendingComics, pendingIndex, claimedComics = nil, 0, map[string]bool{}
 
 	// 单轮 loadComic 应完成“认领 -> 初始化 -> 图片下载 -> 汇总”，不启动无限 loop。
@@ -931,18 +925,15 @@ func TestBackendWorkerSingleCycleAndRetryBranches(t *testing.T) {
 	client.Token = ""
 	worker.comic = failed
 	worker.initComic()
-	if got, _ := comic_center.LoadFirstNeedDownloadEp(failed.ID); got != nil {
-		t.Fatalf("failed ep still pending = %+v", got)
-	}
-	if got, _ := comic_center.FindComicDownloadById(failed.ID); got == nil || !got.DownloadFailed {
-		t.Fatalf("retry failure comic = %+v", got)
+	if got, _ := comic_center.FindComicDownloadById(failed.ID); got == nil || got.DownloadFailed || got.DownloadFinished || !worker.needsLogin {
+		t.Fatalf("must wait for login before requesting pictures: %+v", got)
 	}
 
 	// 失败汇总分支单独验证。
 	failed2 := &comic_center.ComicDownload{}
 	failed2.ID = "summary-failed"
 	failed2.Title = "汇总失败"
-	failed2Ep := comic_center.ComicDownloadEp{ID: "summary-failed-ep", ComicId: failed2.ID, EpOrder: 1}
+	failed2Ep := comic_center.ComicDownloadEp{ID: "summary-failed-ep", ComicId: failed2.ID, EpOrder: 1, DownloadFailed: true}
 	if err := comic_center.CreateDownload(failed2, &[]comic_center.ComicDownloadEp{failed2Ep}); err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ func FlatInvoke(method string, params string) (string, error) {
 }
 
 func EventNotify(notify EventNotifyHandler) {
-	pikapika.EventNotify = notify.OnNotify
+	pikapika.SetEventNotify(notify.OnNotify)
 }
 
 type EventNotifyHandler interface {

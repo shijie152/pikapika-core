@@ -36,6 +36,7 @@ var (
 	homeDir     string
 )
 
+var initMu sync.Mutex
 var initFlag bool
 
 const remoteImageTouchInterval = time.Hour
@@ -68,6 +69,8 @@ func shouldTouchRemoteImage(image *comic_center.RemoteImage) bool {
 }
 
 func InitPlugin(_remoteDir string, _downloadDir string, _tmpDir string) {
+	initMu.Lock()
+	defer initMu.Unlock()
 	if initFlag {
 		return
 	}
@@ -78,10 +81,10 @@ func InitPlugin(_remoteDir string, _downloadDir string, _tmpDir string) {
 	tmpDir = _tmpDir
 	comic_center.ResetAll()
 	downloadAndExportPath = loadDownloadAndExportPath()
-	downloadThreadCount = loadDownloadThreadCount()
+	downloadThreadCount = max(1, loadDownloadThreadCount())
 	downloadComicCount = loadDownloadComicCount()
-	go downloadBackground()
 	downloadRunning = true
+	downloadBackground()
 }
 
 func remotePath(path string) string {
@@ -125,7 +128,9 @@ func loadProperties(params string) (string, error) {
 func saveDownloadAndExportPath(value string) error {
 	err := properties.SaveProperty("downloadAndExportPath", value)
 	if err == nil {
+		downloadMu.Lock()
 		downloadAndExportPath = value
+		downloadMu.Unlock()
 	}
 	return err
 }
@@ -138,8 +143,10 @@ func loadDownloadAndExportPath() string {
 func saveDownloadThreadCount(value int) {
 	strValue := strconv.Itoa(value)
 	properties.SaveProperty("downloadThreadCount", strValue)
-	downloadThreadCount = value
-	downloadRestart = true
+	downloadMu.Lock()
+	defer downloadMu.Unlock()
+	downloadThreadCount = max(1, value)
+	notifyDownloadsLocked()
 }
 
 func loadDownloadThreadCount() int {
@@ -157,7 +164,10 @@ func loadDownloadThreadCount() int {
 func saveDownloadComicCount(value int) {
 	strValue := strconv.Itoa(value)
 	properties.SaveProperty("downloadComicCount", strValue)
-	downloadComicCount = value
+	downloadMu.Lock()
+	defer downloadMu.Unlock()
+	downloadComicCount = max(1, min(value, maxComicWorkers))
+	notifyDownloadsLocked()
 }
 
 func loadDownloadComicCount() int {
@@ -246,12 +256,22 @@ func getPassword() (string, error) {
 	return properties.LoadPassword()
 }
 
+func setClientToken(token string) {
+	clientMu.Lock()
+	client.Token = token
+	clientMu.Unlock()
+	downloadMu.Lock()
+	defer downloadMu.Unlock()
+	clear(awaitingLogin)
+	notifyDownloadsLocked()
+}
+
 func preLogin() (string, error) {
 	token, _ := properties.LoadToken()
 	tokenTime, _ := properties.LoadTokenTime()
 	if token != "" && tokenTime > 0 {
 		if utils.Timestamp()-(1000*60*60*24) < tokenTime {
-			client.Token = token
+			setClientToken(token)
 			return "true", nil
 		}
 	}
@@ -268,11 +288,15 @@ func login() error {
 	if password == "" || username == "" {
 		return errors.New(" 需要设定用户名和密码 ")
 	}
-	err := client.Login(username, password)
+	clientMu.RLock()
+	auth := client
+	clientMu.RUnlock()
+	err := auth.Login(username, password)
 	if err != nil {
 		return err
 	}
-	properties.SaveToken(client.Token)
+	setClientToken(auth.Token)
+	properties.SaveToken(auth.Token)
 	properties.SaveTokenTime(utils.Timestamp())
 	return nil
 }
@@ -287,6 +311,7 @@ func register(params string) error {
 }
 
 func clearToken() error {
+	setClientToken("")
 	properties.SaveTokenTime(0)
 	properties.SaveToken("")
 	return nil
@@ -395,6 +420,7 @@ func createDownload(params string) error {
 	utils.Mkdir(downloadPath(comic.ID))
 	// 复制图标
 	downloadComicLogo(&comic)
+	notifyDownloads()
 	return nil
 }
 
@@ -439,15 +465,24 @@ func addDownload(params string) error {
 	if comic.Title == "" || len(epList) == 0 {
 		return errors.New("params error")
 	}
-	return comic_center.AddDownload(&comic, &epList)
+	if err := comic_center.AddDownload(&comic, &epList); err != nil {
+		return err
+	}
+	notifyDownloads()
+	return nil
 }
 
 func deleteDownloadComic(comicId string) error {
+	downloadMu.Lock()
+	defer downloadMu.Unlock()
 	err := comic_center.Deleting(comicId)
 	if err != nil {
 		return err
 	}
-	downloadRestart = true
+	if claimedComics[comicId] {
+		deletingComics[comicId] = true
+	}
+	notifyDownloadsLocked()
 	return nil
 }
 
@@ -526,11 +561,16 @@ func downloadPicturesByEpId(epId string) (string, error) {
 }
 
 func getDownloadRunning() bool {
+	downloadMu.Lock()
+	defer downloadMu.Unlock()
 	return downloadRunning
 }
 
 func setDownloadRunning(status bool) {
+	downloadMu.Lock()
+	defer downloadMu.Unlock()
 	downloadRunning = status
+	notifyDownloadsLocked()
 }
 
 func cleanNetworkCache() error {
@@ -901,7 +941,11 @@ func FlatInvoke(method string, params string) (string, error) {
 	case "downloadPicturesByEpId":
 		return downloadPicturesByEpId(params)
 	case "resetAllDownloads":
-		return "", comic_center.ResetAll()
+		if err := comic_center.ResetAll(); err != nil {
+			return "", err
+		}
+		notifyDownloads()
+		return "", nil
 	case "exportComicDownload":
 		return exportComicDownload(params)
 	case "exportComicDownloadToJPG":

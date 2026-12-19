@@ -94,6 +94,7 @@ func downloadOne(comicId string) error {
 	// 创建文件夹 + 复制图标
 	utils.Mkdir(downloadPath(download.ID))
 	downloadComicLogo(&download)
+	notifyDownloads()
 	return nil
 }
 

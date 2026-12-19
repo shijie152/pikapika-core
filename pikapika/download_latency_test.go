@@ -18,9 +18,9 @@ import (
 
 func TestDownloadStartsBeforeLaterEpisodeLookups(t *testing.T) {
 	setupBackendContract(t)
-	oldRunning, oldRestart, oldThreads := downloadRunning, downloadRestart, downloadThreadCount
-	defer func() { downloadRunning, downloadRestart, downloadThreadCount = oldRunning, oldRestart, oldThreads }()
-	downloadRunning, downloadRestart, downloadThreadCount = true, false, 1
+	oldRunning, oldThreads := downloadRunning, downloadThreadCount
+	defer func() { downloadRunning, downloadThreadCount = oldRunning, oldThreads }()
+	downloadRunning, downloadThreadCount = true, 1
 	var mu sync.Mutex
 	var calls []string
 	failOnce := true
@@ -86,9 +86,9 @@ func TestDownloadStartsBeforeLaterEpisodeLookups(t *testing.T) {
 
 func TestDownloadRetrySkipsFinishedEpisodes(t *testing.T) {
 	setupBackendContract(t)
-	oldRunning, oldRestart := downloadRunning, downloadRestart
-	defer func() { downloadRunning, downloadRestart = oldRunning, oldRestart }()
-	downloadRunning, downloadRestart = true, false
+	oldRunning := downloadRunning
+	defer func() { downloadRunning = oldRunning }()
+	downloadRunning = true
 	imageSwitchAddress = 0
 	var mu sync.Mutex
 	hits := map[string]int{}

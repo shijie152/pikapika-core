@@ -85,11 +85,11 @@ func goEventBridge() {}
 //
 //export PikaSetEventCallback
 func PikaSetEventCallback(cb C.pika_event_cb) {
-	pikapika.EventNotify = func(message string) {
+	pikapika.SetEventNotify(func(message string) {
 		cs := C.CString(message)
 		C.call_event_cb(cb, cs)
 		C.free(unsafe.Pointer(cs))
-	}
+	})
 }
 
 func main() {}
