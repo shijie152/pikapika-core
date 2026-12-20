@@ -648,15 +648,21 @@ func MergeViewLog(view *ComicView) error {
 	defer mutex.Unlock()
 	var exist ComicView
 	err := db.Where("id = ?", view.ID).First(&exist).Error
-	if err != nil {
-		// 本地不存在, 直接写入
-		return NoLockActionViewComicUpdateInfoDB(view, db)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return db.Create(view).Error
 	}
-	if view.LastViewTime.After(exist.LastViewTime) {
-		view.CreatedAt = exist.CreatedAt
-		return NoLockActionViewComicUpdateInfoDB(view, db)
+	if err != nil || !view.LastViewTime.After(exist.LastViewTime) {
+		return err
 	}
-	return nil
+	// A sync must preserve the original reading time and zero-based page rank.
+	merged := *view
+	merged.CreatedAt = exist.CreatedAt
+	if merged.LastViewEpOrder == 0 && exist.LastViewEpOrder > 0 {
+		merged.LastViewEpOrder = exist.LastViewEpOrder
+		merged.LastViewEpTitle = exist.LastViewEpTitle
+		merged.LastViewPictureRank = exist.LastViewPictureRank
+	}
+	return db.Model(&exist).Select("*").UpdateColumns(&merged).Error
 }
 
 // MoveDownloadToFolder 批量移动下载到自定义文件夹

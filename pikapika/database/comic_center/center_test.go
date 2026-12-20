@@ -674,3 +674,31 @@ func TestDownloadComicIndexes(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncPreservesReadingTimeAndPosition(t *testing.T) {
+	newTestDB(t)
+	first := time.Now().UTC().Add(-time.Hour)
+	var v ComicView
+	v.ID = "progress"
+	v.LastViewTime = first
+	v.LastViewEpOrder = 1
+	v.LastViewPictureRank = 18
+	if err := MergeViewLog(&v); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadViewLog(v.ID)
+	if err != nil || !got.LastViewTime.Equal(first) {
+		t.Fatal("sync changed the reading time")
+	}
+	v.LastViewTime = first.Add(time.Minute)
+	v.LastViewEpOrder = 2
+	v.LastViewEpTitle = "second"
+	v.LastViewPictureRank = 0
+	if err := MergeViewLog(&v); err != nil {
+		t.Fatal(err)
+	}
+	got, err = LoadViewLog(v.ID)
+	if err != nil || got.LastViewEpOrder != 2 || got.LastViewEpTitle != "second" || got.LastViewPictureRank != 0 || !got.LastViewTime.Equal(v.LastViewTime) {
+		t.Fatal("sync lost the new position")
+	}
+}
