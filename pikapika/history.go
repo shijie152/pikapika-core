@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io/ioutil"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"pikapika/pikapika/database/comic_center"
 	"pikapika/pikapika/database/local_favorite"
+	"strings"
 	"time"
 
 	"github.com/studio-b12/gowebdav"
@@ -90,43 +93,77 @@ func mergeHistoriesFromLocal(localPath string) error {
 	return mergeHistoriesFromFile(real)
 }
 
+func newDAVClient(root, username, password string) *gowebdav.Client {
+	client := gowebdav.NewClient(root, username, password)
+	client.SetTimeout(30 * time.Second)
+	return client
+}
+
+// Only initialize a missing file. A concurrent first sync must not overwrite it.
+func readDAV(client *gowebdav.Client, file string, target any) error {
+	data, err := client.Read(file)
+	if gowebdav.IsErrNotFound(err) {
+		client.SetInterceptor(func(method string, req *http.Request) {
+			if method == http.MethodPut {
+				req.Header.Set("If-None-Match", "*")
+			}
+		})
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, target)
+}
+
+func writeDAV(client *gowebdav.Client, root, file string, data []byte) error {
+	err := client.Write(file, data, 0600)
+	if !gowebdav.IsErrNotFound(err) && !gowebdav.IsErrCode(err, 409) {
+		return err
+	}
+	u, parseErr := url.Parse(root)
+	if parseErr != nil || strings.Trim(u.Path, "/") == "" {
+		return err
+	}
+	// Create only the configured collection, never a parent share.
+	if err = client.Mkdir("/", 0755); err != nil {
+		return err
+	}
+	return client.Write(file, data, 0600)
+}
+
 func mergeHistoriesFromWebDav(params string) error {
 	var paramsStruct struct {
-		Root     string `json:"root"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-		File     string `json:"file"`
+		Root      string `json:"root"`
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+		File      string `json:"file"`
 		Direction string `json:"direction"`
 	}
 	err := json.Unmarshal([]byte(params), &paramsStruct)
 	if err != nil {
 		return err
 	}
-	client := gowebdav.NewClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
-	client.SetTimeout(30 * time.Second)
+	client := newDAVClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
+
 	remoteFile := "/" + paramsStruct.File
 	switch paramsStruct.Direction {
 	case "up":
-		return exportHistoriesToWebDav(client, remoteFile)
+		return exportHistoriesToWebDav(client, paramsStruct.Root, remoteFile)
 	case "all":
 		// 双向: 下载远端, 合并, 上传
 		if err := mergeHistoriesFromWebDavRemote(client, remoteFile); err != nil {
 			return err
 		}
-		return exportHistoriesToWebDav(client, remoteFile)
+		return exportHistoriesToWebDav(client, paramsStruct.Root, remoteFile)
 	default:
 		return errors.New("unknown direction : " + paramsStruct.Direction)
 	}
 }
 
 func mergeHistoriesFromWebDavRemote(client *gowebdav.Client, remoteFile string) error {
-	buff, err := client.Read(remoteFile)
-	if err != nil {
-		return err
-	}
 	var views []comic_center.ComicView
-	err = json.Unmarshal(buff, &views)
-	if err != nil {
+	if err := readDAV(client, remoteFile, &views); err != nil {
 		return err
 	}
 	for i := range views {
@@ -139,7 +176,7 @@ func mergeHistoriesFromWebDavRemote(client *gowebdav.Client, remoteFile string) 
 	return nil
 }
 
-func exportHistoriesToWebDav(client *gowebdav.Client, remoteFile string) error {
+func exportHistoriesToWebDav(client *gowebdav.Client, root, remoteFile string) error {
 	views, err := comic_center.AllViewLogs()
 	if err != nil {
 		return err
@@ -148,7 +185,7 @@ func exportHistoriesToWebDav(client *gowebdav.Client, remoteFile string) error {
 	if err != nil {
 		return err
 	}
-	return client.Write(remoteFile, buff, 0600)
+	return writeDAV(client, root, remoteFile, buff)
 }
 
 // ---------- 本地收藏同步 ----------
@@ -168,13 +205,13 @@ func mergeLocalFavoritesFromWebDav(params string) error {
 	if err != nil {
 		return err
 	}
-	client := gowebdav.NewClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
-	client.SetTimeout(30 * time.Second)
+	client := newDAVClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
+
 	remoteFile := "/pk.local_favorites"
 	// 下载远端
 	var remote localFavoriteSyncData
-	if buff, err := client.Read(remoteFile); err == nil {
-		json.Unmarshal(buff, &remote)
+	if err := readDAV(client, remoteFile, &remote); err != nil {
+		return err
 	}
 	// 合并: 以本地为准, 保留远端独有的文件夹
 	localFolders, err := local_favorite.ListFolders()
@@ -214,5 +251,5 @@ func mergeLocalFavoritesFromWebDav(params string) error {
 	if err != nil {
 		return err
 	}
-	return client.Write(remoteFile, buff, 0600)
+	return writeDAV(client, paramsStruct.Root, remoteFile, buff)
 }
