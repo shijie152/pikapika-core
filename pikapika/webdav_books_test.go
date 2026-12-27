@@ -1,6 +1,7 @@
 package pikapika
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"pikapika/pikapika/database/comic_center"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -112,5 +114,95 @@ func TestWebDAVBookRoundTrip(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(downloadPath(".webdav-*")); len(files) != 0 {
 		t.Fatal(files)
+	}
+}
+
+func TestWebDAVBookBatchImport(t *testing.T) {
+	t.Run("complete", func(t *testing.T) { testBookBatch(t, false) })
+	t.Run("last batch conflict rolls back", func(t *testing.T) { testBookBatch(t, true) })
+}
+
+func testBookBatch(t *testing.T, conflict bool) {
+	setupBackendContract(t)
+	seedCompletedBackendDownload(t, "existing")
+	dir := t.TempDir()
+	// Android apps may have no writable system temp directory for SQLite.
+	t.Setenv("TMPDIR", "/")
+	t.Setenv("SQLITE_TMPDIR", "/")
+	const id = "batch"
+	const count = 81
+	var b JsonComicDownload
+	b.ID = id
+	b.DownloadFinished = true
+	var ep JsonComicDownloadEp
+	ep.ID = "new-ep"
+	ep.ComicId = id
+	ep.EpOrder = 1
+	ep.DownloadFinished = true
+	for i := 1; i <= count; i++ {
+		ep.PictureList = append(ep.PictureList, JsonComicDownloadPicture{ComicDownloadPicture: comic_center.ComicDownloadPicture{
+			ID: fmt.Sprintf("new-%d", i), ComicId: id, EpId: ep.ID, EpOrder: 1, RankInEp: int32(i), DownloadFinished: true,
+		}})
+	}
+	if conflict {
+		ep.PictureList[count-1].ID = "existing-pic"
+	}
+	b.EpList = []JsonComicDownloadEp{ep}
+	file, err := os.Create(filepath.Join(dir, "book.pki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(file)
+	add := func(name string, data []byte) {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := json.Marshal([]JsonComicDownload{b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("data.js", data)
+	for i := 1; i <= count; i++ {
+		add(fmt.Sprintf("%s/pictures/0001_%04d", id, i), contractPNG())
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = installDAVBook(dir, id)
+	if conflict {
+		if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			t.Fatalf("expected duplicate page error, got %v", err)
+		}
+		if comic, err := comic_center.FindComicDownloadById(id); err != nil || comic != nil {
+			t.Fatalf("partial book: %v %v", comic, err)
+		}
+		if episodes, err := comic_center.ListDownloadEpByComicId(id); err != nil || len(episodes) != 0 {
+			t.Fatalf("partial chapters: %d %v", len(episodes), err)
+		}
+		if pages, err := comic_center.ListDownloadPictureByEpId(ep.ID); err != nil || len(pages) != 0 {
+			t.Fatalf("partial pages: %d %v", len(pages), err)
+		}
+		if _, err := os.Stat(downloadPath(id)); !os.IsNotExist(err) {
+			t.Fatal("published incomplete book")
+		}
+		if pages, err := comic_center.ListDownloadPictureByEpId("existing-ep"); err != nil || len(pages) != 1 {
+			t.Fatal("changed existing book")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	pics, err := comic_center.ListDownloadPictureByEpId(ep.ID)
+	if err != nil || len(pics) != count {
+		t.Fatalf("pages=%d err=%v", len(pics), err)
 	}
 }
