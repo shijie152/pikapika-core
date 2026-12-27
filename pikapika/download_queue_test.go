@@ -3,18 +3,26 @@ package pikapika
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	cc "pikapika/pikapika/database/comic_center"
+	"pikapika/pikapika/database/properties"
 )
 
 func startTestQueue(t *testing.T) {
+	t.Helper()
+	startTestQueueWithLimits(t, 2, 1)
+}
+
+func startTestQueueWithLimits(t *testing.T, images, books int) {
 	t.Helper()
 	running, threads, comics := downloadRunning, downloadThreadCount, downloadComicCount
 	pending, index, claimed, paused, deleting := pendingComics, pendingIndex, claimedComics, awaitingLogin, deletingComics
@@ -23,7 +31,7 @@ func startTestQueue(t *testing.T) {
 	resetClaimState()
 	awaitingLogin = map[string]bool{}
 	deletingComics = map[string]bool{}
-	downloadRunning, downloadThreadCount, downloadComicCount = true, 2, 1
+	downloadRunning, downloadThreadCount, downloadComicCount = true, images, books
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); downloadSupervisor(ctx) }()
@@ -180,4 +188,99 @@ func TestQueueProcessesEpisodesAddedDuringDownload(t *testing.T) {
 	if !got.DownloadFinished || got.DownloadFailed || got.SelectedEpCount != 2 || got.DownloadPictureCount != 2 {
 		t.Fatalf("appended episode not processed: %+v", got)
 	}
+}
+
+// Block each page until the test lets it finish. This verifies actual requests
+// against the running queue, including a slot freed while another book is busy.
+func TestQueueSpreadsConcurrencyAcrossComics(t *testing.T) {
+	setupBackendContract(t)
+	imageSwitchAddress = 0
+	entered := make(chan string, 16)
+	stop := make(chan struct{})
+	gates := map[string]chan struct{}{"a": make(chan struct{}), "b": make(chan struct{}), "c": make(chan struct{})}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/static/")
+		entered <- id
+		select {
+		case <-gates[id[:1]]:
+		case <-stop:
+		}
+		w.Write(contractPNG())
+	}))
+	t.Cleanup(server.Close)
+	imageHttpClient = server.Client()
+	for _, id := range []string{"a", "b", "c"} {
+		book := &cc.ComicDownload{}
+		book.ID = id
+		ep := cc.ComicDownloadEp{ID: id + "-ep", ComicId: id, EpOrder: 1}
+		if err := cc.CreateDownload(book, &[]cc.ComicDownloadEp{ep}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(downloadPath(id), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var pics []cc.ComicDownloadPicture
+		for n := 1; n <= 2; n++ {
+			key := fmt.Sprintf("%s%d", id, n)
+			pics = append(pics, cc.ComicDownloadPicture{ID: key, ComicId: id, EpId: ep.ID, EpOrder: 1, FileServer: server.URL, Path: key})
+		}
+		if err := cc.FetchPictures(id, ep.ID, &pics); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := properties.SaveProperty("downloadThreadCount", "4"); err != nil {
+		t.Fatal(err)
+	}
+	if err := properties.SaveProperty("downloadComicCount", "2"); err != nil {
+		t.Fatal(err)
+	}
+	oldInit, oldFlag, oldExport := initFlag, dlFlag, downloadAndExportPath
+	oldRunning, oldThreads, oldComics := downloadRunning, downloadThreadCount, downloadComicCount
+	t.Cleanup(func() {
+		initFlag, dlFlag, downloadAndExportPath = oldInit, oldFlag, oldExport
+		downloadRunning, downloadThreadCount, downloadComicCount = oldRunning, oldThreads, oldComics
+	})
+	initFlag, dlFlag = false, false
+	InitPlugin(remoteDir, downloadDir, tmpDir)
+	if downloadThreadCount != 1 || downloadComicCount != 2 {
+		t.Fatalf("startup limits: %d per book, %d books", downloadThreadCount, downloadComicCount)
+	}
+	startTestQueueWithLimits(t, downloadThreadCount, downloadComicCount)
+	defer close(stop)
+	next := func() string {
+		t.Helper()
+		select {
+		case id := <-entered:
+			return id
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing image request")
+			return ""
+		}
+	}
+	first, second := next(), next()
+	if !((first == "a1" && second == "b1") || (first == "b1" && second == "a1")) {
+		t.Fatalf("first pair %s %s", first, second)
+	}
+	select {
+	case id := <-entered:
+		t.Fatalf("unexpected concurrent request: %s", id)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(gates["a"])
+	for _, want := range []string{"a2", "c1"} {
+		if got := next(); got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	}
+	close(gates["b"])
+	close(gates["c"])
+	waitDownload(t, func() bool {
+		for id := range gates {
+			got, _ := cc.FindComicDownloadById(id)
+			if got == nil || !got.DownloadFinished || got.DownloadPictureCount != 2 {
+				return false
+			}
+		}
+		return true
+	})
 }

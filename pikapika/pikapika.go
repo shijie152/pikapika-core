@@ -81,7 +81,9 @@ func InitPlugin(_remoteDir string, _downloadDir string, _tmpDir string) {
 	tmpDir = _tmpDir
 	comic_center.ResetAll()
 	downloadAndExportPath = loadDownloadAndExportPath()
-	downloadThreadCount = max(1, loadDownloadThreadCount())
+	// Restored downloads start before the UI migrates the old thread setting.
+	// Never launch a batch of concurrent images for one comic during startup.
+	downloadThreadCount = 1
 	downloadComicCount = loadDownloadComicCount()
 	downloadRunning = true
 	downloadBackground()

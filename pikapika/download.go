@@ -187,7 +187,19 @@ func (w *downloadWorker) loadPicture() bool {
 }
 
 func (w *downloadWorker) downloadBatch(pictures []comic_center2.ComicDownloadPicture) bool {
-	slots := make(chan struct{}, max(1, min(imageWorkerCount(), len(pictures))))
+	limit := min(imageWorkerCount(), len(pictures))
+	// Each comic already has its own worker. Keep the normal single-image path
+	// synchronous, checking for pause, deletion or a reduced limit on each page.
+	if limit <= 1 {
+		for i := range pictures {
+			if w.stopped() {
+				return false
+			}
+			w.downloadPicture(&pictures[i])
+		}
+		return true
+	}
+	slots := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for i := range pictures {
