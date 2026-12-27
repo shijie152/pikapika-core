@@ -126,3 +126,28 @@ func TestAndroidUpdateRejectsInvalidDownloads(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidUpdatePublicRelease(t *testing.T) {
+	p := updateRequest{Repo: "owner/public", ABI: "arm64-v8a", Code: 42, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(testAPK)))}
+	read, err := githubUpdateReader(p, updateTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "" {
+			t.Fatal("unexpected credentials")
+		}
+		var data string
+		switch r.URL.String() {
+		case "https://github.com/owner/public/releases/latest/download/latest.json":
+			data = testManifest()
+		case "https://github.com/owner/public/releases/latest/download/app-arm64-v8a-release.apk":
+			data = testAPK
+		default:
+			t.Fatalf("unexpected URL %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data)), Request: r}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fetchAndroidUpdate(p, t.TempDir(), read); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -39,7 +39,7 @@ var updateRepo = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-zA-Z0-9_][a-z
 var errUpdateInvalid = errors.New("invalid_manifest")
 
 func githubUpdateReader(p updateRequest, transport http.RoundTripper) (updateReader, error) {
-	if p.Token == "" || !updateRepo.MatchString(p.Repo) {
+	if !updateRepo.MatchString(p.Repo) {
 		return nil, errors.New("github_config")
 	}
 	base := "https://api.github.com/repos/" + p.Repo + "/releases/"
@@ -56,7 +56,9 @@ func githubUpdateReader(p updateRequest, transport http.RoundTripper) (updateRea
 		if err != nil {
 			return nil, errors.New("github_config")
 		}
-		req.Header.Set("Authorization", "Bearer "+p.Token)
+		if p.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+p.Token)
+		}
 		req.Header.Set("Accept", accept)
 		client.Timeout = timeout
 		resp, err := client.Do(req)
@@ -68,6 +70,16 @@ func githubUpdateReader(p updateRequest, transport http.RoundTripper) (updateRea
 			return nil, fmt.Errorf("http_%d", resp.StatusCode)
 		}
 		return resp.Body, nil
+	}
+	if p.Token == "" {
+		base = "https://github.com/" + p.Repo + "/releases/latest/download/"
+		return func(name string, code int64) (io.ReadCloser, error) {
+			timeout := 20 * time.Second
+			if code > 0 {
+				timeout = 10 * time.Minute
+			}
+			return get(name, "application/octet-stream", timeout)
+		}, nil
 	}
 	body, err := get("latest", "application/vnd.github+json", 20*time.Second)
 	if err != nil {
