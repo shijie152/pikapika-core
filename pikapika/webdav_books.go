@@ -53,11 +53,17 @@ func parseBook(name string, size int64) (davBook, bool) {
 	return davBook{id, string(title), size, name}, true
 }
 
+type davBookRequest struct{ Root, Username, Password, Action, ID, File string }
+
 func webDAVBooks(params string) (string, error) {
-	var p struct{ Root, Username, Password, Action, ID, File string }
+	var p davBookRequest
 	if err := json.Unmarshal([]byte(params), &p); err != nil {
 		return "", err
 	}
+	return p.execute()
+}
+
+func (p davBookRequest) execute() (string, error) {
 	client, err := newDAVClient(p.Root, p.Username, p.Password)
 	if err != nil {
 		return "", err
@@ -168,6 +174,11 @@ func saveBookFile(name string, r io.Reader, limit int64) error {
 // Cloud archives are untrusted. Reconstruct paths from numeric positions, stage
 // files first, then insert (never replace) records and publish the directory.
 func installDAVBook(dir, id string) error {
+	return importDAVBook(dir, id, nil)
+}
+
+// A queue import fills only untouched chapters selected on this device.
+func importDAVBook(dir, id string, target *queuedDAVBook) error {
 	z, err := zip.OpenReader(filepath.Join(dir, "book.pki"))
 	if err != nil {
 		return err
@@ -220,6 +231,15 @@ func installDAVBook(dir, id string) error {
 	var episodes []comic_center.ComicDownloadEp
 	var pages []comic_center.ComicDownloadPicture
 	for _, ep := range b.EpList {
+		if target != nil {
+			local := target.pending[ep.ID]
+			if local == nil || local.EpOrder != ep.EpOrder {
+				continue
+			}
+			if target.worker.stopped() {
+				return errors.New("download stopped")
+			}
+		}
 		if ep.ComicId != id || ep.ID == "" || !ep.DownloadFinished || len(ep.PictureList) == 0 {
 			return errors.New("invalid chapter")
 		}
@@ -227,8 +247,13 @@ func installDAVBook(dir, id string) error {
 		if err = os.Mkdir(filepath.Join(stage, folder), 0700); err != nil {
 			return err
 		}
+		ep.SelectedPictureCount = int32(len(ep.PictureList))
+		ep.DownloadPictureCount = ep.SelectedPictureCount
 		episodes = append(episodes, ep.ComicDownloadEp)
-		for _, pic := range ep.PictureList {
+		for i, pic := range ep.PictureList {
+			if target != nil && (pic.RankInEp != int32(i+1) || pic.DownloadFailed || target.worker.stopped()) {
+				return errors.New("invalid or interrupted chapter")
+			}
 			if pic.ID == "" || pic.ComicId != id || pic.EpId != ep.ID || pic.EpOrder != ep.EpOrder || !pic.DownloadFinished {
 				return errors.New("invalid page")
 			}
@@ -239,6 +264,9 @@ func installDAVBook(dir, id string) error {
 			pic.LocalPath = id + "/" + rel
 			pages = append(pages, pic.ComicDownloadPicture)
 		}
+	}
+	if target != nil {
+		return target.commit(stage, episodes, pages, b)
 	}
 	dest := downloadPath(id)
 	published := false

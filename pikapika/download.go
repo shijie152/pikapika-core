@@ -30,6 +30,7 @@ func (w *downloadWorker) initComic() {
 	if err != nil {
 		panic(err)
 	}
+	w.tryDAVBook(eps)
 	var pending <-chan error
 	defer func() {
 		// 暂停或删除任务时，等本章的后台查询结束再释放任务。
@@ -167,6 +168,9 @@ func (w *downloadWorker) summaryDownload() {
 		downloadAndExportLogo(result)
 	}
 	downloadComicEventSend(result)
+	if result.DownloadFinished {
+		scheduleDAVUpload(result.ID)
+	}
 }
 
 // 分批读取图片。退出前等待当前批次的写入，避免跨章节更新进度。
