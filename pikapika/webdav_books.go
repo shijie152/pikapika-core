@@ -58,7 +58,10 @@ func webDAVBooks(params string) (string, error) {
 	if err := json.Unmarshal([]byte(params), &p); err != nil {
 		return "", err
 	}
-	client := newDAVClient(p.Root, p.Username, p.Password)
+	client, err := newDAVClient(p.Root, p.Username, p.Password)
+	if err != nil {
+		return "", err
+	}
 	if p.Action == "list" {
 		files, err := client.ReadDir(bookShelf)
 		if err != nil && !gowebdav.IsErrNotFound(err) {

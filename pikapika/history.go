@@ -5,11 +5,13 @@ import (
 	"errors"
 	"io/ioutil"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"pikapika/pikapika/database/comic_center"
 	"pikapika/pikapika/database/local_favorite"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,10 +95,52 @@ func mergeHistoriesFromLocal(localPath string) error {
 	return mergeHistoriesFromFile(real)
 }
 
-func newDAVClient(root, username, password string) *gowebdav.Client {
+var errDAVAddress = errors.New("invalid WebDAV address")
+
+func newDAVClient(root, username, password string) (*gowebdav.Client, error) {
+	root = strings.TrimSpace(root)
+	u, err := url.Parse(root)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(root, "?#\\") || strings.HasSuffix(u.Host, ":") {
+		return nil, errDAVAddress
+	}
+	if u.Port() != "" {
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return nil, errDAVAddress
+		}
+	}
+	// Reject shorthand and octal IPv4 forms before the OS resolver sees them.
+	host := u.Hostname()
+	if strings.Trim(host, "0123456789.") == "" || strings.HasPrefix(u.Host, "[") {
+		if _, err := netip.ParseAddr(host); err != nil {
+			return nil, errDAVAddress
+		}
+	}
 	client := gowebdav.NewClient(root, username, password)
 	client.SetTimeout(30 * time.Second)
-	return client
+	return client, nil
+}
+
+func checkWebDAV(params string) error {
+	var p struct{ Root, Username, Password string }
+	if err := json.Unmarshal([]byte(params), &p); err != nil {
+		return err
+	}
+	client, err := newDAVClient(p.Root, p.Username, p.Password)
+	if err != nil {
+		return err
+	}
+	client.SetTimeout(10 * time.Second)
+	// Depth zero PROPFIND only, even if the configured directory is missing.
+	info, err := client.Stat("/")
+	if err != nil {
+		return err
+	}
+	// gowebdav returns a typed nil *File for a 207 without a successful propstat.
+	if info == nil || info == (*gowebdav.File)(nil) || !info.IsDir() {
+		return errors.New("invalid WebDAV directory")
+	}
+	return nil
 }
 
 // Only initialize a missing file. A concurrent first sync must not overwrite it.
@@ -144,7 +188,10 @@ func mergeHistoriesFromWebDav(params string) error {
 	if err != nil {
 		return err
 	}
-	client := newDAVClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
+	client, err := newDAVClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
+	if err != nil {
+		return err
+	}
 
 	remoteFile := "/" + paramsStruct.File
 	switch paramsStruct.Direction {
@@ -205,7 +252,10 @@ func mergeLocalFavoritesFromWebDav(params string) error {
 	if err != nil {
 		return err
 	}
-	client := newDAVClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
+	client, err := newDAVClient(paramsStruct.Root, paramsStruct.Username, paramsStruct.Password)
+	if err != nil {
+		return err
+	}
 
 	remoteFile := "/pk.local_favorites"
 	// 下载远端

@@ -821,6 +821,8 @@ func FlatInvoke(method string, params string) (string, error) {
 		return "", mergeHistoriesFromLocal(params)
 	case "mergeHistoriesFromWebDav":
 		return "", mergeHistoriesFromWebDav(params)
+	case "checkWebDAV":
+		return "", checkWebDAV(params)
 	case "webDAVBooks":
 		return webDAVBooks(params)
 	case "mergeLocalFavoritesFromWebDav":
