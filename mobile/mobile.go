@@ -20,3 +20,8 @@ func EventNotify(notify EventNotifyHandler) {
 type EventNotifyHandler interface {
 	OnNotify(message string)
 }
+
+// AndroidUpdate keeps credentials out of the general flatInvoke debug log.
+func AndroidUpdate(request, cacheDir string) (string, error) {
+	return pikapika.AndroidUpdate(request, cacheDir)
+}
