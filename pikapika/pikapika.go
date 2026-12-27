@@ -436,6 +436,7 @@ func addDownload(params string) error {
 }
 
 func deleteDownloadComic(comicId string) error {
+	defer sendDownloadActivity()
 	downloadMu.Lock()
 	defer downloadMu.Unlock()
 	err := comic_center.Deleting(comicId)
@@ -531,9 +532,10 @@ func getDownloadRunning() bool {
 
 func setDownloadRunning(status bool) {
 	downloadMu.Lock()
-	defer downloadMu.Unlock()
 	downloadRunning = status
 	notifyDownloadsLocked()
+	downloadMu.Unlock()
+	sendDownloadActivity()
 }
 
 func cleanNetworkCache() error {
@@ -884,6 +886,8 @@ func FlatInvoke(method string, params string) (string, error) {
 		return "", storeViewEp(params)
 	case "loadView":
 		return loadView(params)
+	case "downloadActivity":
+		return serialize(currentDownloadActivity(), nil)
 	case "downloadRunning":
 		return strconv.FormatBool(getDownloadRunning()), nil
 	case "setDownloadRunning":

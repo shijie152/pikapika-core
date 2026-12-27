@@ -245,6 +245,26 @@ func TestQueueSpreadsConcurrencyAcrossComics(t *testing.T) {
 	if downloadThreadCount != 1 || downloadComicCount != 2 {
 		t.Fatalf("startup limits: %d per book, %d books", downloadThreadCount, downloadComicCount)
 	}
+	var activityMu sync.Mutex
+	var lastEvent downloadActivity
+	previousNotify := EventNotify
+	SetEventNotify(func(message string) {
+		var envelope struct{ Function, Content string }
+		if json.Unmarshal([]byte(message), &envelope) != nil || envelope.Function != "DOWNLOAD_ACTIVE" {
+			return
+		}
+		var state downloadActivity
+		if err := json.Unmarshal([]byte(envelope.Content), &state); err != nil {
+			t.Error(err)
+			return
+		}
+		activityMu.Lock()
+		defer activityMu.Unlock()
+		if state.Revision > lastEvent.Revision {
+			lastEvent = state
+		}
+	})
+	t.Cleanup(func() { SetEventNotify(previousNotify) })
 	startTestQueueWithLimits(t, downloadThreadCount, downloadComicCount)
 	defer close(stop)
 	next := func() string {
@@ -257,6 +277,21 @@ func TestQueueSpreadsConcurrencyAcrossComics(t *testing.T) {
 			return ""
 		}
 	}
+	var revision uint64
+	checkActivity := func(ids string, running bool) {
+		t.Helper()
+		data, err := FlatInvoke("downloadActivity", "")
+		var activity downloadActivity
+		if err != nil || json.Unmarshal([]byte(data), &activity) != nil || activity.Revision <= revision || activity.Running != running || strings.Join(activity.IDs, ",") != ids {
+			t.Fatalf("expected %q running=%v, got %s, %v", ids, running, data, err)
+		}
+		revision = activity.Revision
+		waitDownload(t, func() bool {
+			activityMu.Lock()
+			defer activityMu.Unlock()
+			return lastEvent.Revision != 0 && lastEvent.Running == running && strings.Join(lastEvent.IDs, ",") == ids
+		})
+	}
 	first, second := next(), next()
 	if !((first == "a1" && second == "b1") || (first == "b1" && second == "a1")) {
 		t.Fatalf("first pair %s %s", first, second)
@@ -266,12 +301,18 @@ func TestQueueSpreadsConcurrencyAcrossComics(t *testing.T) {
 		t.Fatalf("unexpected concurrent request: %s", id)
 	case <-time.After(50 * time.Millisecond):
 	}
+	checkActivity("a,b", true)
+	setDownloadRunning(false)
+	checkActivity("", false)
+	setDownloadRunning(true)
+	checkActivity("a,b", true)
 	close(gates["a"])
 	for _, want := range []string{"a2", "c1"} {
 		if got := next(); got != want {
 			t.Fatalf("got %s, want %s", got, want)
 		}
 	}
+	checkActivity("b,c", true)
 	close(gates["b"])
 	close(gates["c"])
 	waitDownload(t, func() bool {
@@ -283,4 +324,6 @@ func TestQueueSpreadsConcurrencyAcrossComics(t *testing.T) {
 		}
 		return true
 	})
+	waitDownload(t, func() bool { return len(currentDownloadActivity().IDs) == 0 })
+	checkActivity("", true)
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"sort"
 	"sync"
 	"time"
 
@@ -28,6 +29,39 @@ var pendingIndex int
 var claimedComics = map[string]bool{}
 var awaitingLogin = map[string]bool{}
 var deletingComics = map[string]bool{}
+
+// Progress and cover events describe a single book. The queue alone knows
+// which workers own books, including those waiting for their first response.
+type downloadActivity struct {
+	Revision uint64   `json:"revision"`
+	Running  bool     `json:"running"`
+	IDs      []string `json:"ids"`
+}
+
+var activityRevision uint64
+
+func currentDownloadActivity() downloadActivity {
+	downloadMu.Lock()
+	defer downloadMu.Unlock()
+	// Events and the initial method response can reach the UI out of order.
+	activityRevision++
+	ids := make([]string, 0, len(claimedComics))
+	if downloadRunning {
+		for id := range claimedComics {
+			if !deletingComics[id] && !awaitingLogin[id] {
+				ids = append(ids, id)
+			}
+		}
+	}
+	sort.Strings(ids)
+	return downloadActivity{Revision: activityRevision, Running: downloadRunning, IDs: ids}
+}
+
+func sendDownloadActivity() {
+	if payload, err := serialize(currentDownloadActivity(), nil); err == nil {
+		onEvent("DOWNLOAD_ACTIVE", payload)
+	}
+}
 
 type downloadWorker struct {
 	slot       int
@@ -226,7 +260,11 @@ func (w *downloadWorker) loadComic() bool {
 	if w.comic == nil {
 		return false
 	}
-	defer w.release()
+	defer func() {
+		w.release()
+		sendDownloadActivity()
+	}()
+	sendDownloadActivity()
 	w.initComic()
 	return true
 }
