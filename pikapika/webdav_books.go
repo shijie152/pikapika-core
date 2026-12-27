@@ -246,15 +246,19 @@ func installDAVBook(dir, id string) error {
 		if err := tx.Create(&b.ComicDownload).Error; err != nil {
 			return err
 		}
-		// The outer transaction already covers the entire import. GORM's
-		// nested batch savepoints can require a temporary SQLite journal
-		// on Android, where the system temp directory may be read-only.
-		batch := tx.Session(&gorm.Session{SkipDefaultTransaction: true})
-		if err := batch.CreateInBatches(&episodes, 40).Error; err != nil {
-			return err
+		// A multi-row INSERT can spill SQLite's statement journal to a
+		// read-only Android temp directory even without nested savepoints.
+		// Single-row statements share the outer transaction and its rollback.
+		writer := tx.Session(&gorm.Session{SkipDefaultTransaction: true})
+		for i := range episodes {
+			if err := writer.Create(&episodes[i]).Error; err != nil {
+				return err
+			}
 		}
-		if err := batch.CreateInBatches(&pages, 40).Error; err != nil {
-			return err
+		for i := range pages {
+			if err := writer.Create(&pages[i]).Error; err != nil {
+				return err
+			}
 		}
 		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 			return errors.New("download directory already exists")

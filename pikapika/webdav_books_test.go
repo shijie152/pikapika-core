@@ -119,7 +119,7 @@ func TestWebDAVBookRoundTrip(t *testing.T) {
 
 func TestWebDAVBookBatchImport(t *testing.T) {
 	t.Run("complete", func(t *testing.T) { testBookBatch(t, false) })
-	t.Run("last batch conflict rolls back", func(t *testing.T) { testBookBatch(t, true) })
+	t.Run("last page conflict rolls back", func(t *testing.T) { testBookBatch(t, true) })
 }
 
 func testBookBatch(t *testing.T, conflict bool) {
@@ -129,19 +129,23 @@ func testBookBatch(t *testing.T, conflict bool) {
 	// Android apps may have no writable system temp directory for SQLite.
 	t.Setenv("TMPDIR", "/")
 	t.Setenv("SQLITE_TMPDIR", "/")
-	const id = "batch"
-	const count = 81
+	const id = "0123456789abcdef01234567"
+	// Realistic indexed paths and IDs force the old multi-row statements
+	// to exceed SQLite's in-memory statement journal on Android.
+	const count = 241
 	var b JsonComicDownload
 	b.ID = id
 	b.DownloadFinished = true
 	var ep JsonComicDownloadEp
-	ep.ID = "new-ep"
+	ep.ID = "0123456789abcdef01234568"
 	ep.ComicId = id
 	ep.EpOrder = 1
 	ep.DownloadFinished = true
 	for i := 1; i <= count; i++ {
 		ep.PictureList = append(ep.PictureList, JsonComicDownloadPicture{ComicDownloadPicture: comic_center.ComicDownloadPicture{
-			ID: fmt.Sprintf("new-%d", i), ComicId: id, EpId: ep.ID, EpOrder: 1, RankInEp: int32(i), DownloadFinished: true,
+			OriginalName: fmt.Sprintf("%036d.jpg", i), FileServer: "https://images.example.invalid",
+			Path: fmt.Sprintf("images/%032x/%036d.jpg", i*7919, i), FileSize: 900000, Format: "jpeg", Width: 2125, Height: 3000,
+			ID: fmt.Sprintf("%024x", i), ComicId: id, EpId: ep.ID, EpOrder: 1, RankInEp: int32(i), DownloadFinished: true,
 		}})
 	}
 	if conflict {
